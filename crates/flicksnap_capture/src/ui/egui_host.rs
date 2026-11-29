@@ -118,6 +118,7 @@ pub struct PanelInputs {
     pub accent: Color32,
     /// The lifted word count for the OCR strip.
     pub word_count: usize,
+
     /// The selection clipped to the host's monitor: what placement
     /// anchors to.
     pub anchor: ScreenRect,
@@ -152,6 +153,13 @@ impl PanelOutcome {
             over_palette: self.over_palette || other.over_palette,
         }
     }
+}
+
+pub enum OcrEvent {
+    Button(bool),
+    Scroll(egui::MouseWheelUnit, egui::Vec2),
+    Copy,
+    SelectAll,
 }
 
 /// Arguments for [`EguiHosts::sync`], grouped because the caller has them
@@ -490,6 +498,58 @@ impl EguiHosts {
         outcome
     }
 
+    /// The result panel needs real button lifetimes for text selection.
+    pub fn ocr_event(&mut self, input: &InteractionState, monitors: &[UiMonitor], event: OcrEvent) -> Option<PanelOutcome> {
+        let OcrState::Lifted {
+            region,
+            req,
+            ..
+        } = &input.ocr
+        else {
+            return None;
+        };
+        if !input.overlays_visible {
+            return None;
+        }
+        let host = self
+            .monitors
+            .get_mut(ocr::show::result_host(monitors, *region)?)?;
+        let mut inputs = host.inputs.clone()?;
+        inputs.pointer = host.pointer(input.virtual_cursor);
+        let rect = ocr::show::popup_bounds(&host.ctx, *req)?;
+        let over_result = inputs
+            .pointer
+            .is_some_and(|p| rect.contains(p))
+            && !input.pointer_over_tray;
+        let event = match event {
+            OcrEvent::Button(pressed) if !pressed || over_result => egui::Event::PointerButton {
+                pos: host.local_pointer(input.virtual_cursor),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+            OcrEvent::Scroll(unit, delta) if over_result => egui::Event::MouseWheel {
+                unit,
+                delta,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+            OcrEvent::Copy => egui::Event::Copy,
+            OcrEvent::SelectAll => egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+            _ => return None,
+        };
+        let outcome = host.run_with_events(&inputs, &[event]);
+        self.frames = None;
+        Some(outcome)
+    }
+
     /// The per-monitor frames to publish. Cached: unchanged hosts hand
     /// every worker the same `Arc` they already hold.
     pub fn frames(&mut self) -> Arc<[Option<Arc<EguiFrame>>]> {
@@ -611,8 +671,12 @@ impl MonitorHost {
         if x < b.left() || x >= b.right() || y < b.top() || y >= b.bottom() {
             return None;
         }
-        let ppp = self.ppp();
-        Some(egui::pos2((cursor.x - b.left() as f32) / ppp, (cursor.y - b.top() as f32) / ppp))
+        Some(self.local_pointer(cursor))
+    }
+
+    fn local_pointer(&self, cursor: ScreenPointF) -> Pos2 {
+        let b = self.monitor.bounds;
+        egui::pos2((cursor.x - b.left() as f32) / self.ppp(), (cursor.y - b.top() as f32) / self.ppp())
     }
 
     /// Build one pass's input, reporting the pointer only when it has
@@ -684,13 +748,17 @@ impl MonitorHost {
                 .collect(),
             None => Vec::new(),
         };
-        let mut pending_press = !press_events.is_empty();
+        self.run_with_events(inputs, &press_events)
+    }
+
+    fn run_with_events(&mut self, inputs: &HostInputs, events: &[egui::Event]) -> PanelOutcome {
+        let mut pending_press = !events.is_empty();
         let mut acc = PanelOutcome::default();
         let mut passes = 0u32;
         loop {
             let extra: &[egui::Event] = if pending_press && passes >= 1 {
                 pending_press = false;
-                &press_events
+                events
             } else {
                 &[]
             };
@@ -701,6 +769,13 @@ impl MonitorHost {
             let mut full = self.ctx.run_ui(raw, |ui| {
                 pass = components::compose(ui.ctx(), inputs, monitor);
             });
+            for command in full.platform_output.commands.drain(..) {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    if let crate::capture_output::ActionResult::Failed(error) = crate::capture_output::copy_text_to_clipboard(&text) {
+                        log::warn!("could not copy OCR text selection: {error}");
+                    }
+                }
+            }
             self.shadow.apply(&mut full.textures_delta);
             let primitives = self
                 .ctx
@@ -854,6 +929,151 @@ mod tests {
         assert!(host.repaint_after.is_none());
     }
 
+    #[test]
+    fn ocr_result_accepts_drag_selection() {
+        let mut host = MonitorHost::new(monitor(0, 1.0));
+        let mut inputs = HostInputs {
+            panel: None,
+            drawbar: None,
+            debug: None,
+            pointer: None,
+            overlays: OverlayInputs {
+                overlays_visible: true,
+                ocr: Some(ocr::show::OcrInputs {
+                    region: ScreenRect::from_xy_size(100, 100, 400, 180),
+                    radius: 8.0,
+                    phase: ocr::show::Phase::Lifted {
+                        req: 1,
+
+                        outcome: Arc::new(crate::ocr::OcrOutcome {
+                            lines: Vec::new(),
+                            full_text: "Select part of this sentence.".into(),
+                            text_angle: 0.0,
+                        }),
+                    },
+                }),
+                ..Default::default()
+            },
+        };
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        host.run(&inputs, false);
+        let bounds = ocr::show::popup_bounds(&host.ctx, 1).expect("popup bounds");
+        host.run(&inputs, false);
+        let frame = host.last.as_ref().expect("painted popup");
+        let mut button_top = f32::INFINITY;
+        let mut label_top = f32::INFINITY;
+        let mut text_bottom = f32::NEG_INFINITY;
+        for primitive in &frame.primitives {
+            if let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive {
+                for vertex in &mesh.vertices {
+                    if vertex.color == crate::ui::components::panel::theme::tokens::SEG_FILL {
+                        button_top = button_top.min(vertex.pos.y);
+                    }
+                    if vertex.color == Color32::WHITE {
+                        label_top = label_top.min(vertex.pos.y);
+                    }
+                    if vertex.color == Color32::from_rgb(236, 238, 244) {
+                        text_bottom = text_bottom.max(vertex.pos.y);
+                    }
+                }
+            }
+        }
+        let top_gap = button_top - bounds.top();
+        let bottom_gap = bounds.bottom() - text_bottom - 8.0; // the text box has an 8-point inner inset
+        assert!((top_gap - bottom_gap).abs() <= 1.5, "top {top_gap}, bottom {bottom_gap}");
+
+        let start = bounds.min + egui::vec2(23.0, 74.0);
+        let end = bounds.min + egui::vec2(108.0, 74.0);
+        inputs.pointer = Some(start);
+        host.run(&inputs, false);
+        host.run_with_events(&inputs, &[pointer(start, true)]);
+        inputs.pointer = Some(end);
+        host.run(&inputs, false);
+        host.run_with_events(&inputs, &[pointer(end, false)]);
+        let state = egui::TextEdit::load_state(&host.ctx, ocr::show::text_id(1)).expect("result text state");
+        let range = state
+            .cursor
+            .char_range()
+            .expect("cursor range");
+        assert!(!range.is_empty());
+
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("FLICKSNAP_TEST_OCR_CLIPBOARD").is_some() {
+            let mut clipboard = arboard::Clipboard::new().expect("open Windows clipboard");
+            let text = "Select part of this sentence.";
+            let [start, end] = range.sorted_cursors();
+            let expected = &text[start.index.0..end.index.0];
+            clipboard
+                .set_text("OCR clipboard test sentinel")
+                .expect("seed Windows clipboard");
+            host.run_with_events(&inputs, &[egui::Event::Copy]);
+            assert_eq!(
+                clipboard
+                    .get_text()
+                    .expect("read selected OCR text"),
+                expected
+            );
+            let full_text = "First line\nДруга лінія";
+            assert!(matches!(
+                crate::capture_output::copy_text_to_clipboard(full_text),
+                crate::capture_output::ActionResult::Success
+            ));
+            assert_eq!(
+                clipboard
+                    .get_text()
+                    .expect("read full OCR text")
+                    .replace("\r\n", "\n"),
+                full_text
+            );
+        }
+
+        let expand = bounds.right_top() + egui::vec2(-37.0, 25.0);
+        inputs.pointer = Some(expand);
+        assert!(host.run(&inputs, false).over_button, "the popup button uses the pointing cursor");
+        host.run_with_events(&inputs, &[pointer(expand, true)]);
+        host.run_with_events(&inputs, &[pointer(expand, false)]);
+        host.run(&inputs, false);
+        let expanded = ocr::show::popup_bounds(&host.ctx, 1).expect("expanded popup");
+        let restore_top = host
+            .last
+            .as_ref()
+            .expect("painted expanded popup")
+            .primitives
+            .iter()
+            .filter_map(|primitive| match &primitive.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(&mesh.vertices),
+                _ => None,
+            })
+            .flatten()
+            .filter(|vertex| vertex.color == Color32::WHITE)
+            .map(|vertex| vertex.pos.y)
+            .fold(f32::INFINITY, f32::min);
+        assert_eq!(
+            label_top - bounds.top(),
+            restore_top - expanded.top(),
+            "label stays on the same baseline"
+        );
+        assert!(expanded.width() > bounds.width());
+        assert_eq!(
+            expanded.height(),
+            bounds.height(),
+            "short text keeps the same padding after expanding"
+        );
+
+        let restore = expanded.right_top() + egui::vec2(-37.0, 25.0);
+        inputs.pointer = Some(restore);
+        assert!(host.run(&inputs, false).over_button);
+        host.run_with_events(&inputs, &[pointer(restore, true)]);
+        host.run_with_events(&inputs, &[pointer(restore, false)]);
+        host.run(&inputs, false);
+        assert_eq!(ocr::show::popup_bounds(&host.ctx, 1), Some(bounds));
+    }
+
     /// Every animation in the migrated stack — the sweep, the reveal, the
     /// notice fade, the debug plot — rides on one mechanism: a
     /// show function asks for a tick inside the pass, and the host turns
@@ -864,7 +1084,7 @@ mod tests {
     #[test]
     fn an_animated_overlay_schedules_a_tick_and_a_settled_one_does_not() {
         let region = ScreenRect::from_xy_size(200, 200, 800, 400);
-        let lifted = |anchor: Instant| HostInputs {
+        let overlay = |phase| HostInputs {
             panel: None,
             drawbar: None,
             debug: None,
@@ -874,16 +1094,7 @@ mod tests {
                 ocr: Some(ocr::show::OcrInputs {
                     region,
                     radius: 8.0,
-                    phase: ocr::show::Phase::Lifted {
-                        anchor,
-                        req: 1,
-                        dpi: 1.0,
-                        outcome: Arc::new(crate::ocr::OcrOutcome {
-                            lines: Vec::new(),
-                            full_text: String::new(),
-                            text_angle: 0.0,
-                        }),
-                    },
+                    phase,
                 }),
                 ..Default::default()
             },
@@ -910,15 +1121,27 @@ mod tests {
         }
         assert!(host.repaint_after.is_none(), "a host with nothing on it settles");
 
-        host.run(&lifted(Instant::now()), false);
-        assert!(host.repaint_after.is_some(), "the reveal is still in flight");
+        host.run(
+            &overlay(ocr::show::Phase::Scanning {
+                anchor: Instant::now(),
+            }),
+            false,
+        );
+        assert!(host.repaint_after.is_some(), "the sweep is in flight");
+        let result = overlay(ocr::show::Phase::Lifted {
+            req: 1,
 
-        // Two seconds is well past the whole reveal (1.38 s), so the
-        // bubbles are at rest and nothing more is owed.
-        if let Some(settled) = Instant::now().checked_sub(Duration::from_secs(2)) {
-            host.run(&lifted(settled), false);
-            assert!(host.repaint_after.is_none(), "a settled overlay schedules nothing");
+            outcome: Arc::new(crate::ocr::OcrOutcome {
+                lines: Vec::new(),
+                full_text: "Result".into(),
+                text_angle: 0.0,
+            }),
+        });
+        // A new egui area can owe a layout pass before becoming visible.
+        for _ in 0..3 {
+            host.run(&result, false);
         }
+        assert!(host.repaint_after.is_none(), "the result panel is static");
     }
 
     /// Installing the fallback faces marks every host dirty and arms it to

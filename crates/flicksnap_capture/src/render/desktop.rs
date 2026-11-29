@@ -327,18 +327,10 @@ pub(crate) fn ocr_overlay(ocr: &OcrState) -> OcrOverlay {
             let t = anchor.elapsed().as_secs_f32();
             (scanning_dim(t), scanning_gray(t), true)
         }
+        // The result lives in a separate popup, so leave the source in color.
         OcrState::Lifted {
             ..
-        } => {
-            // Both HOLD at their scanning ceilings — no new ramp on this
-            // phase's fresh anchor. The gray finished long before any
-            // outcome can land (the release is wrap-aligned, and even the
-            // failure floor MIN_SCAN_SECS >= FADE_DURATION_SECS), and the
-            // dim deliberately does NOT deepen when the text renders: an
-            // earlier build darkened again here and the region visibly
-            // dimmed twice (owner call — one darkening, on entry, only).
-            (anim::DIM_MAX, 1.0, true)
-        }
+        } => (0.0, 0.0, true),
         OcrState::Retracting {
             anchor,
         } => {

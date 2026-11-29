@@ -126,9 +126,11 @@ pub fn compose(ctx: &egui::Context, inputs: &HostInputs, monitor: UiMonitor) -> 
     // safe-area insets on Windows it is the whole monitor, in points.
     let screen = ctx.viewport_rect();
     let mut out = PanelOutcome::default();
+    let mut tray_bounds = None;
     if let Some(p) = &inputs.panel {
         let (tray, tray_px) = panel::show::show(ctx, p, monitor, o.overlays_visible);
         out = tray;
+        tray_bounds = Some(tray_px);
         // After the tray, so it can be kept clear of the box the tray
         // was just given.
         if let Some(d) = &inputs.drawbar {
@@ -148,8 +150,8 @@ pub fn compose(ctx: &egui::Context, inputs: &HostInputs, monitor: UiMonitor) -> 
     if let Some(x) = &o.marks {
         marks::show::show(&painter, x, &monitor);
     }
-    if let Some(x) = &o.ocr {
-        ocr::show::show(ctx, &painter, x, &monitor);
+    if let Some(x) = o.ocr.as_ref().filter(|_| o.overlays_visible) {
+        out.over_button |= ocr::show::show(ctx, &painter, x, &monitor, tray_bounds);
     }
     if let Some(x) = &o.scope {
         // The reticle stands in for the hidden OS pointer — but not over

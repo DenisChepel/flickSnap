@@ -223,10 +223,9 @@ mod tests {
         assert_eq!(active_panel_set(true, false, &scanning), None);
 
         let lifted = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
             region,
-            dpi_scale: 1.0,
+
             outcome: dummy_outcome(),
         };
         assert_eq!(active_panel_set(true, false, &lifted), Some(PanelButtonSet::Ocr));
@@ -250,10 +249,9 @@ mod tests {
         assert_eq!(active_panel_set(false, false, &OcrState::Idle), None);
         assert_eq!(active_panel_set(true, false, &OcrState::Idle), Some(PanelButtonSet::Normal));
         let lifted = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
             region: ScreenRect::from_xy_size(0, 0, 10, 10),
-            dpi_scale: 1.0,
+
             outcome: dummy_outcome(),
         };
         assert_eq!(active_panel_set(true, true, &lifted), Some(PanelButtonSet::ScrollPick));

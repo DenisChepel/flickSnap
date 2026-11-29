@@ -23,9 +23,9 @@ pub mod search;
 
 // The result types are the process boundary's contract, so they live in the
 // crate both sides share. Re-exported under their original path because
-// everything downstream — `interaction`, `app`, the bubble renderer — refers
+// everything downstream — `interaction`, `app`, the result panel — refers
 // to them as `crate::ocr::*` and none of it cares where recognition runs.
-pub use flicksnap_shared::ocr::{OcrError, OcrLine, OcrOutcome, OcrRequest};
+pub use flicksnap_shared::ocr::{OcrError, OcrOutcome, OcrRequest};
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

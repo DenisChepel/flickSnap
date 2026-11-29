@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use unicode_script::{Script, UnicodeScript};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -31,11 +31,9 @@ use crate::system::{CapturedDesktop, MonitorInfo, SystemInterop, WindowTarget};
 use crate::telemetry::startup::StartupTimings;
 use crate::ui::command::Command;
 use crate::ui::components::panel;
-use crate::ui::egui_host::{EguiHosts, FontInstall, PanelOutcome, SyncArgs};
+use crate::ui::egui_host::{EguiHosts, FontInstall, OcrEvent, PanelOutcome, SyncArgs};
 use crate::ui::shared::{active_panel_set, UiMonitor, UiSharedState};
-use flicksnap_shared::geometry::{
-    to_screen_point, RectExt, ScreenPoint, ScreenPointF, ScreenRect, ScreenRectExt, ScreenRectRounded, WindowPoint,
-};
+use flicksnap_shared::geometry::{to_screen_point, RectExt, ScreenPoint, ScreenPointF, ScreenRect, ScreenRectRounded, WindowPoint};
 
 /// One capture cycle's state. The persistent process drops this whole graph
 /// before returning to standby, including its GPU instance, monitors,
@@ -436,7 +434,7 @@ enum EscapeStep {
 
 /// Escape backs out one step at a time: an open colour popup shuts
 /// (draw-on-screen's palette does the same), OCR mode unwinds through its
-/// own ladder (Scanning cancels, Lifted starts the retract, Retracting
+/// own ladder (Scanning cancels, Lifted closes the popup, Retracting
 /// skips it), picking a scroll point returns to the panel with the
 /// selection intact, and only outside any of those does Escape cancel the
 /// whole cycle — and with it the selection and everything drawn on it.
@@ -908,7 +906,7 @@ impl App {
                         if let Ok(o) = &result {
                             if !o.lines.is_empty() && crate::ui::fonts::needs_fallback(o.lines.iter().map(|l| l.text.as_str())) {
                                 if let FontInstall::ScanPending = cycle.egui.install_fallback_fonts() {
-                                    log::warn!("system font scan not finished; OCR bubbles may show '?' for non-Latin glyphs");
+                                    log::warn!("system font scan not finished; OCR text may show '?' for non-Latin glyphs");
                                 }
                             }
                         }
@@ -948,45 +946,15 @@ impl App {
                 };
                 match result {
                     Ok(outcome) if !outcome.lines.is_empty() => {
-                        // ONE dpi_scale for all lift geometry — the monitor
-                        // containing the region's center — so a line
-                        // crossing a mixed-DPI seam moves by the same
-                        // physical amount on both halves instead of tearing.
-                        let cx = region.center_x();
-                        let cy = region.center_y();
-                        let dpi_scale = self
-                            .monitors
-                            .iter()
-                            .find(|m| {
-                                let b = m.bounds;
-                                cx >= b.left() && cx < b.right() && cy >= b.top() && cy < b.bottom()
-                            })
-                            .map(|m| m.scale_factor)
-                            .unwrap_or(1.0);
-                        // text_angle is deliberately logged and nowhere else
-                        // consumed: the lift draws axis-aligned quads, so a
-                        // skewed page still lifts straight. The number is here
-                        // so a "the lift looks wrong on this page" report can
-                        // be diagnosed from a log instead of a repro.
                         log::info!(
                             "OCR recognized {} lines (text angle {:.2} deg)",
                             outcome.lines.len(),
                             outcome.text_angle
                         );
-                        // Fresh anchor: the reveal pass's t=0 is NOW — and
-                        // NOW is (poll latency aside) the instant the
-                        // scanning sweep wrapped, because the release
-                        // above was pass-aligned. The band re-enters from
-                        // above the region top exactly as the old pass
-                        // exited below its bottom.
                         cycle.input.ocr = OcrState::Lifted {
-                            anchor: Instant::now(),
-                            // The Scanning phase's request id, carried over:
-                            // the render side keys its shaped-bubble cache
-                            // on it (see OcrState::Lifted).
                             req,
                             region,
-                            dpi_scale,
+
                             outcome: Arc::new(outcome),
                         };
                         // Entering the mode clears any stale failure pill —
@@ -1050,7 +1018,7 @@ impl App {
     }
 
     /// Leave OCR mode one step: Scanning cancels the job outright, Lifted
-    /// drops every bubble/crop AT ONCE and starts the region's color
+    /// closes the result panel and starts the region's color
     /// fade, Retracting (Escape pressed twice) skips straight to Idle.
     /// Serves both the panel's BACK button and Escape.
     ///
@@ -1080,6 +1048,7 @@ impl App {
         match std::mem::replace(&mut cycle.input.ocr, OcrState::Idle) {
             OcrState::Idle => return,
             OcrState::Scanning {
+                anchor,
                 ..
             } => {
                 // Cooperative cancel: the worker checks the flag around its
@@ -1090,21 +1059,17 @@ impl App {
                     cancel.store(true, Ordering::Release);
                 }
                 cycle.ocr_ready = None;
+                if anchor.elapsed().as_secs_f32() >= ocr::anim::MIN_SCAN_SECS {
+                    cycle.input.ocr = OcrState::Retracting {
+                        anchor: Instant::now(),
+                    };
+                }
             }
+            // The source stayed in color while the popup was open.
             OcrState::Lifted {
                 ..
-            } => {
-                // Fresh anchor: the exit fade starts NOW. The outcome is
-                // deliberately dropped here — the text vanishes on this
-                // very frame (no reverse animation, by design) and only
-                // the region's fade back to color remains to play.
-                cycle.input.ocr = OcrState::Retracting {
-                    anchor: Instant::now(),
-                };
             }
-            // Second Escape mid-retract: the user wants out, not a replay —
-            // the replace above already snapped to Idle.
-            OcrState::Retracting {
+            | OcrState::Retracting {
                 ..
             } => {}
         }
@@ -2046,6 +2011,23 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => {
                 self.finish_cycle(event_loop, CycleAction::Canceled);
             }
+            WindowEvent::KeyboardInput {
+                ref event,
+                ..
+            } if event.state == ElementState::Pressed && cycle.input.ocr.shows_ocr_panel() && is_undo_chord(cycle.input.modifiers) => {
+                let event = match hotkey_letter(&event.key_without_modifiers(), event.physical_key) {
+                    Some('c') => OcrEvent::Copy,
+                    Some('a') => OcrEvent::SelectAll,
+                    _ => return,
+                };
+                if cycle
+                    .egui
+                    .ocr_event(&cycle.input, &self.ui_monitors, event)
+                    .is_some()
+                {
+                    broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
+                }
+            }
             // UNDO's chord (`hotkey_letter` says which key is its Z), only
             // while the drawing strip is up to take it. Held down it
             // repeats, as an editor's undo does.
@@ -2314,12 +2296,42 @@ impl ApplicationHandler for App {
                 }
                 broadcast_mouse_state(&self.windows, &cycle.input);
             }
+            WindowEvent::MouseWheel {
+                delta,
+                ..
+            } if cycle.input.ocr.shows_ocr_panel() => {
+                let (unit, delta) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (egui::MouseWheelUnit::Line, egui::vec2(x, y)),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let dpi = dpi_at_point(cycle.input.virtual_cursor, &self.monitors);
+                        (egui::MouseWheelUnit::Point, egui::vec2(p.x as f32, p.y as f32) / dpi)
+                    }
+                };
+                if cycle
+                    .egui
+                    .ocr_event(&cycle.input, &self.ui_monitors, OcrEvent::Scroll(unit, delta))
+                    .is_some()
+                {
+                    broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
+                }
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } => {
                 if !cycle.input.overlays_visible {
+                    return;
+                }
+                if let Some(out) = cycle
+                    .egui
+                    .ocr_event(&cycle.input, &self.ui_monitors, OcrEvent::Button(state == ElementState::Pressed))
+                {
+                    if let Some(command) = out.clicked {
+                        self.dispatch_command(command, event_loop, id);
+                    } else {
+                        broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
+                    }
                     return;
                 }
                 match state {
@@ -2730,10 +2742,9 @@ mod tests {
         let mut i = input();
         i.captured = true;
         i.ocr = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
             region: ScreenRect::from_xy_size(0, 0, 10, 10),
-            dpi_scale: 1.0,
+
             outcome: dummy_outcome(),
         };
         assert_eq!(default_action(&i), Some(Command::OcrCopy));

@@ -1,4 +1,4 @@
-//! Pure animation math for the OCR sweep/reveal/retract effects.
+//! Pure animation math for the OCR sweep and retract effects.
 //!
 //! Everything here is a pure function of an absolute time `t` (seconds since
 //! the phase's shared anchor `Instant`) — the ONLY form that is both
@@ -7,25 +7,14 @@
 //! clamped so a worker that wakes up late (or early, from timer skew) still
 //! draws a sane frame.
 
-/// Minimum time the scanning sweep stays on screen. Only failure paths use
-/// this floor directly (see [`scan_release_secs`]): a successful outcome is
-/// additionally held until the sweep's current pass wraps, so the reveal
-/// pass can start with the band off-screen and no visible jump.
+/// Minimum time the scanning sweep stays visible.
 pub const MIN_SCAN_SECS: f32 = 0.3;
 /// One full sweep of the scanning band.
 pub const SCAN_PERIOD_SECS: f32 = 1.2;
-/// How long the region's dim/desaturation take to fade back to color on
-/// exit. The TEXT does not animate out at all — every bubble vanishes on
-/// the first Retracting frame (a reverse cascade reads as the overlay
-/// stalling on the way out; disappearance should be instant) — so this
-/// fade is the only thing the Retracting phase exists to play.
+/// Duration of the selection's return to color after dismissing the result.
 pub const RETRACT_DURATION_SECS: f32 = 0.18;
-/// How long one line/bubble takes to rise and fade in once the sweep's
-/// band center has passed its top edge.
-pub const LIFT_DURATION_SECS: f32 = 0.28;
-/// Vertical lift distance in physical px at dpi 1.0 — callers multiply by
-/// the mode's single dpi_scale.
-pub const LIFT_PX: f32 = 4.0;
+/// Duration of the entry dim ramp.
+const DIM_RAMP_SECS: f32 = 0.28;
 /// The region dim — ONE level for the whole mode. It ramps in when OCR is
 /// pressed, HOLDS through the reveal, and fades out on exit. There is
 /// deliberately no deeper "lifted" dim: an earlier build darkened a second
@@ -71,7 +60,7 @@ pub fn retract_fade(t: f32) -> f32 {
 /// duration) so the two read as one darkening. It never goes deeper —
 /// see [`DIM_MAX`].
 pub fn dim_amount(t: f32) -> f32 {
-    DIM_MAX * ease_out(t / LIFT_DURATION_SECS)
+    DIM_MAX * ease_out(t / DIM_RAMP_SECS)
 }
 
 /// Phase of the scanning sweep in [0, 1) — a plain fract so it never
@@ -87,50 +76,11 @@ pub fn sweep_band(phase: f32) -> f32 {
     -SWEEP_OVERSHOOT + phase.clamp(0.0, 1.0) * (1.0 + 2.0 * SWEEP_OVERSHOOT)
 }
 
-/// A line's top edge in region-height units (0 = region top, 1 = bottom).
-/// The zero-height guard matters: a degenerate region must not poison the
-/// reveal times of every line with NaN.
-pub fn line_rel_top(line_top: f32, region_top: f32, region_height: f32) -> f32 {
-    if region_height <= 0.0 {
-        return 0.0;
-    }
-    ((line_top - region_top) / region_height).clamp(0.0, 1.0)
-}
-
-/// Seconds into the reveal pass at which the band center crosses
-/// `rel_top` — the exact inverse of [`sweep_band`] over one
-/// [`SCAN_PERIOD_SECS`] pass. This is what keys each line's appearance to
-/// the wave instead of to its index: a bubble starts rising the moment the
-/// descending band passes its top edge.
-pub fn reveal_start_secs(rel_top: f32) -> f32 {
-    SCAN_PERIOD_SECS * (rel_top.clamp(0.0, 1.0) + SWEEP_OVERSHOOT) / (1.0 + 2.0 * SWEEP_OVERSHOOT)
-}
-
-/// Reveal progress of a line whose top edge sits at `rel_top`: 0 until the
-/// band center reaches it, then eased to 1 over [`LIFT_DURATION_SECS`].
-pub fn reveal_progress(t: f32, rel_top: f32) -> f32 {
-    ease_out((t - reveal_start_secs(rel_top)) / LIFT_DURATION_SECS)
-}
-
-/// Wall time of one complete reveal pass: the sweep instance is emitted
-/// while `t` is below this and every line has started rising by then
-/// (`reveal_start_secs(1.0) < SCAN_PERIOD_SECS` — pinned in the tests).
-pub fn reveal_pass_secs() -> f32 {
-    SCAN_PERIOD_SECS
-}
-
 /// When the app thread may leave Scanning, given that the recognition
 /// result arrived `t_ready` seconds into the phase.
 ///
-/// `align_to_pass` is set for a successful outcome: the transition is held
-/// until the moment the looping sweep wraps — the one instant the band is
-/// entirely off-screen at BOTH ends — so the Lifted phase's fresh anchor
-/// starts its reveal pass with no visible jump in the band. Worst case
-/// this costs one extra `SCAN_PERIOD_SECS` of theater before the reveal;
-/// deliberate — a band teleporting mid-region is exactly the pop the
-/// wrap-overshoot exists to kill. Failures skip the alignment (nothing is
-/// going to be revealed) and keep only the MIN_SCAN floor that stops a
-/// warm 6-35 ms recognition from flashing the sweep for a single frame.
+/// A successful result waits for the end of the current sweep so the
+/// result panel appears after the scanning band has left the region.
 pub fn scan_release_secs(t_ready: f32, align_to_pass: bool) -> f32 {
     let floor = t_ready.max(MIN_SCAN_SECS);
     if !align_to_pass {
@@ -197,7 +147,7 @@ mod tests {
     #[test]
     fn dim_ramps_to_max() {
         assert_eq!(dim_amount(0.0), 0.0);
-        assert_eq!(dim_amount(LIFT_DURATION_SECS), DIM_MAX);
+        assert_eq!(dim_amount(DIM_RAMP_SECS), DIM_MAX);
         assert_eq!(dim_amount(99.0), DIM_MAX);
     }
 
@@ -231,58 +181,6 @@ mod tests {
                 assert!(fall < 0.012, "band {band} still visible at v={v}: {fall}");
             }
         }
-    }
-
-    /// The reveal is KEYED to the wave: at a line's reveal start the band
-    /// center is exactly at its top edge — the inverse relationship the
-    /// whole effect rests on.
-    #[test]
-    fn reveal_start_matches_band_position() {
-        for rel in [0.0f32, 0.25, 0.5, 0.99, 1.0] {
-            let t = reveal_start_secs(rel);
-            let band = sweep_band(scan_phase(t));
-            assert!((band - rel).abs() < 1e-3, "rel={rel} band={band}");
-            // Zero before, rising after: the appearance is gated on the
-            // band actually having passed.
-            assert_eq!(reveal_progress(t, rel), 0.0);
-            assert!(reveal_progress(t + 0.01, rel) > 0.0);
-        }
-    }
-
-    /// Ordering falls out of geometry now, not indices: a line physically
-    /// above another must never start after it.
-    #[test]
-    fn reveal_is_ordered_by_vertical_position() {
-        for step in 0..=100 {
-            let t = step as f32 * 0.02;
-            let mut prev = f32::INFINITY;
-            for rel in [0.0f32, 0.3, 0.6, 1.0] {
-                let e = reveal_progress(t, rel);
-                assert!(e <= prev + 1e-6, "reveal inverted at t={t} rel={rel}");
-                prev = e;
-            }
-        }
-    }
-
-    /// The bottom-most line starts before the pass ends — otherwise the
-    /// sweep instance (emitted only while t < reveal_pass_secs) would
-    /// disappear before finishing its job.
-    #[test]
-    fn every_line_starts_within_the_pass() {
-        assert!(reveal_start_secs(1.0) < reveal_pass_secs());
-        assert!(reveal_start_secs(0.0) > 0.0);
-    }
-
-    /// Degenerate/edge geometry must clamp, not NaN: a zero-height region
-    /// or a rect outside the region still yields a sane reveal time.
-    #[test]
-    fn line_rel_top_clamps_and_survives_degenerate_regions() {
-        assert_eq!(line_rel_top(50.0, 0.0, 100.0), 0.5);
-        assert_eq!(line_rel_top(-10.0, 0.0, 100.0), 0.0);
-        assert_eq!(line_rel_top(500.0, 0.0, 100.0), 1.0);
-        assert_eq!(line_rel_top(50.0, 0.0, 0.0), 0.0);
-        // Negative-origin virtual desktops — the historical failure mode.
-        assert_eq!(line_rel_top(-1900.0, -1920.0, 40.0), 0.5);
     }
 
     /// Success release is wrap-aligned (a whole multiple of the period);

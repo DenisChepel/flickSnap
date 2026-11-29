@@ -1,12 +1,4 @@
-//! Which hosts draw the OCR overlay, and painting it.
-//!
-//! Two things share this module because they share one clock. The sweep
-//! band travels down the selection while recognition runs, loops until the
-//! outcome lands, then plays exactly one more pass as the reveal wave; each
-//! recognised line's bubble starts rising the moment that wave's centre
-//! crosses its top edge. Both are pure functions of the phase anchor's
-//! elapsed time (`crate::ocr::anim`) rather than of any per-host clock,
-//! which is what lets two monitors draw the same seam-crossing shape.
+//! Scanning sweep and selectable OCR result panel.
 //!
 //! The band was a fragment shader with a gaussian falloff and a rounded-rect
 //! clip. egui has neither a scissor nor a shader here, so it is built as a
@@ -23,11 +15,14 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Color32, Context, FontFamily, FontId, Mesh, Painter, Shape};
+use egui::{Color32, Context, FontId, Mesh, Painter, Shape};
 
 use crate::interaction::OcrState;
-use crate::ocr::{anim, OcrLine, OcrOutcome};
-use crate::ui::components::pill;
+use crate::ocr::{anim, OcrOutcome};
+use crate::ui::components::panel::{
+    theme::{self, tokens},
+    widgets,
+};
 use crate::ui::components::{InputCtx, Local};
 use crate::ui::egui_host::REPAINT_FLOOR;
 use crate::ui::shared::{aabb_intersects, UiMonitor};
@@ -42,25 +37,6 @@ const ROWS: usize = 32;
 /// Extra row pitch inside the corner arcs, where the chord curves and a
 /// straight edge between two far-apart rows would cut the curve.
 const CORNER_ROW_PX: f32 = 2.0;
-
-/// Fraction of the recognised line's rect height used as the bubble font
-/// size. The OCR word rects hug the glyph ink (ascender to descender for a
-/// typical mixed-case line), which for most faces spans a bit under one em
-/// — so a font a bit under the rect height renders text of visually similar
-/// size to the source. REASONED, not observed: this is the first knob to
-/// turn if bubbles read as too large or too small against their lines.
-const FONT_FRACTION: f32 = 0.82;
-
-/// Fonts below this are unreadable dots; a source line that small produces
-/// a small-but-legible bubble instead of a faithful-but-useless one.
-const MIN_FONT_PX: f32 = 6.0;
-
-/// Fit policy for long lines: shrink the font until the bubble fits the
-/// selection width, but never below this fraction of its natural size —
-/// past that, faithfulness to the source line's scale matters more than
-/// containment, so the bubble keeps the floor font and is allowed a modest
-/// overhang past the selection's right edge instead.
-const MIN_FIT_SHRINK: f32 = 0.6;
 
 /// What this host draws of the OCR overlay. The region and the radius are
 /// virtual-desktop physical pixels, as every straddling overlay's are.
@@ -79,18 +55,8 @@ pub struct OcrInputs {
 /// desktop pass.
 #[derive(Clone)]
 pub enum Phase {
-    Scanning {
-        anchor: Instant,
-    },
-    Lifted {
-        anchor: Instant,
-        req: u64,
-        /// The scale of the monitor holding the region's centre — ONE value
-        /// for every host, so a bubble crossing a mixed-DPI seam rises by
-        /// the same physical amount on both halves.
-        dpi: f32,
-        outcome: Arc<OcrOutcome>,
-    },
+    Scanning { anchor: Instant },
+    Lifted { req: u64, outcome: Arc<OcrOutcome> },
 }
 
 impl PartialEq for OcrInputs {
@@ -111,33 +77,21 @@ impl PartialEq for OcrInputs {
                 ) => a == b,
                 (
                     Phase::Lifted {
-                        anchor: a,
                         req: ra,
-                        dpi: da,
                         ..
                     },
                     Phase::Lifted {
-                        anchor: b,
                         req: rb,
-                        dpi: db,
                         ..
                     },
-                ) => a == b && ra == rb && da == db,
+                ) => ra == rb,
                 _ => false,
             }
     }
 }
 
-/// Whether this monitor draws the OCR overlay.
-///
-/// While scanning, every host whose bounds strictly intersect the region
-/// does. Once lifted, that OR the shaping-free bound of every bubble: a
-/// floor-font overhang, a bubble's vertical padding or the four-pixel lift
-/// can all reach a monitor the region itself does not touch.
-///
-/// The host's index is unused — both tests are geometric — but the
-/// signature matches every other overlay's builder.
-pub fn inputs(_index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<OcrInputs> {
+/// Scanning may span displays. The result uses the same monitor as the OCR tray.
+pub fn inputs(index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<OcrInputs> {
     let mon = monitor.bounds.to_f32();
     let radius = c.input.selection_radius.max(0.0);
     match &c.input.ocr {
@@ -153,25 +107,18 @@ pub fn inputs(_index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<Oc
             },
         }),
         OcrState::Lifted {
-            anchor,
             req,
             region,
-            dpi_scale,
             outcome,
-        } => {
-            let rf = region.to_f32();
-            let reach = aabb_intersects(rf, mon) || aabb_intersects(estimated_bubble_bounds(&outcome.lines, rf, *dpi_scale), mon);
-            reach.then(|| OcrInputs {
-                region: *region,
-                radius,
-                phase: Phase::Lifted {
-                    anchor: *anchor,
-                    req: *req,
-                    dpi: *dpi_scale,
-                    outcome: outcome.clone(),
-                },
-            })
-        }
+        } => (result_host(c.monitors, *region) == Some(index)).then(|| OcrInputs {
+            region: *region,
+            radius,
+            phase: Phase::Lifted {
+                req: *req,
+
+                outcome: outcome.clone(),
+            },
+        }),
         OcrState::Idle
         | OcrState::Retracting {
             ..
@@ -179,47 +126,265 @@ pub fn inputs(_index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<Oc
     }
 }
 
-/// Whether the reveal has fully settled at elapsed time `t`: the bottom-most
-/// possible line has finished its rise, so nothing on screen moves again.
-pub fn at_rest(t: f32) -> bool {
-    t >= anim::reveal_start_secs(1.0) + anim::LIFT_DURATION_SECS
+pub fn result_host(monitors: &[UiMonitor], region: ScreenRect) -> Option<usize> {
+    let monitor = crate::ui::shared::pick_monitor_containing_center(monitors, region)?;
+    monitors
+        .iter()
+        .position(|m| m.bounds == monitor.bounds)
 }
 
-pub fn show(ctx: &Context, p: &Painter, o: &OcrInputs, monitor: &UiMonitor) {
+pub fn text_id(req: u64) -> egui::Id {
+    egui::Id::unique(("ocr-text", req))
+}
+
+fn popup_id(req: u64) -> egui::Id {
+    egui::Id::unique(("ocr-popup", req))
+}
+
+pub fn popup_bounds(ctx: &Context, req: u64) -> Option<egui::Rect> {
+    ctx.data(|data| data.get_temp(popup_id(req).with("bounds")))
+}
+
+const GAP: f32 = 10.0;
+const PAD: f32 = 12.0;
+const HEADER_HEIGHT: f32 = tokens::KEY_TILE;
+const SECTION_GAP: f32 = 8.0;
+const TEXT_INSET: f32 = 8.0;
+const BODY_OFFSET: f32 = HEADER_HEIGHT + 2.0 * SECTION_GAP + tokens::DIVIDER.width;
+const TEXT_SIZE: f32 = 14.0;
+const EXPANDED_WIDTH: f32 = 820.0;
+const EXPANDED_HEIGHT: f32 = 580.0;
+
+fn layout_text(ctx: &Context, text: &str, width: f32, color: Color32) -> Arc<egui::Galley> {
+    let job = egui::text::LayoutJob::simple(text.to_owned(), FontId::proportional(TEXT_SIZE), color, width.max(1.0));
+    ctx.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+fn visible_text_height(galley: &egui::Galley) -> f32 {
+    if galley.mesh_bounds.is_positive() {
+        galley.mesh_bounds.bottom()
+    } else {
+        galley.size().y
+    }
+}
+
+fn place_popup(screen: egui::Rect, selection: egui::Rect, tray: Option<egui::Rect>, size: egui::Vec2) -> egui::Rect {
+    use egui::{pos2, Rect};
+
+    let size = size.min(screen.size());
+    let at = |x, y| {
+        let min = pos2(x, y).clamp(screen.min, screen.max - size);
+        Rect::from_min_size(min, size)
+    };
+    let candidates = [
+        at(selection.right() + GAP, selection.top()),
+        at(selection.left() - size.x - GAP, selection.top()),
+        at(selection.left(), selection.bottom() + GAP),
+        at(selection.left(), selection.top() - size.y - GAP),
+    ];
+    if let Some(rect) = candidates
+        .into_iter()
+        .find(|rect| !rect.intersects(selection) && tray.is_none_or(|tray| !rect.intersects(tray.expand(4.0))))
+    {
+        return rect;
+    }
+
+    let center = screen.center() - size / 2.0;
+    let Some(tray) = tray.filter(|tray| at(center.x, center.y).intersects(tray.expand(4.0))) else {
+        return at(center.x, center.y);
+    };
+    // The tray stays usable even when the popup covers part of the selection.
+    let tray = tray.expand(GAP).intersect(screen);
+    let area = outside_tray(screen, tray)
+        .into_iter()
+        .max_by(|a, b| {
+            let area_a = a.size().min(size);
+            let area_b = b.size().min(size);
+            (area_a.x * area_a.y).total_cmp(&(area_b.x * area_b.y))
+        })
+        .unwrap_or(screen);
+    Rect::from_center_size(area.center(), size.min(area.size()))
+}
+
+fn outside_tray(screen: egui::Rect, tray: egui::Rect) -> [egui::Rect; 4] {
+    use egui::{pos2, Rect};
+
+    [
+        Rect::from_min_max(screen.min, pos2(screen.right(), tray.top())),
+        Rect::from_min_max(pos2(screen.left(), tray.bottom()), screen.max),
+        Rect::from_min_max(screen.min, pos2(tray.left(), screen.bottom())),
+        Rect::from_min_max(pos2(tray.right(), screen.top()), screen.max),
+    ]
+}
+
+fn expanded_space(screen: egui::Rect, selection: egui::Rect, tray: Option<egui::Rect>, compact: egui::Rect) -> (egui::Rect, bool, bool) {
+    let grow_left = compact.right() < selection.left();
+    let grow_up = compact.bottom() < selection.top();
+    let mut space = screen;
+    // Keep the compact panel's corner on the side nearest the selection.
+    if grow_left {
+        space.max.x = compact.right();
+    } else {
+        space.min.x = compact.left();
+    }
+    if grow_up {
+        space.max.y = compact.bottom();
+    } else {
+        space.min.y = compact.top();
+    }
+
+    if let Some(tray) = tray {
+        let tray = tray.expand(4.0).intersect(screen);
+        space = outside_tray(screen, tray)
+            .into_iter()
+            .filter(|area| area.contains_rect(compact))
+            .map(|area| area.intersect(space))
+            .max_by(|a, b| {
+                let usable = |rect: &egui::Rect| rect.width().min(EXPANDED_WIDTH) * rect.height().min(EXPANDED_HEIGHT);
+                usable(a).total_cmp(&usable(b))
+            })
+            .unwrap_or(compact);
+    }
+    (space, grow_left, grow_up)
+}
+
+pub fn show(ctx: &Context, p: &Painter, o: &OcrInputs, monitor: &UiMonitor, tray: Option<ScreenRect>) -> bool {
     let local = Local::of(monitor);
-    let region = o.region.to_f32();
-    let clip = monitor.bounds.to_f32();
-    let (anchor, animating) = match &o.phase {
+    match &o.phase {
         Phase::Scanning {
             anchor,
-        } => (*anchor, true),
-        Phase::Lifted {
-            anchor,
-            ..
-        } => (*anchor, !at_rest(anchor.elapsed().as_secs_f32())),
-    };
-    let t = anchor.elapsed().as_secs_f32();
-
-    // Scanning loops the band; Lifted plays exactly one more pass — the
-    // reveal wave the bubbles rise under, wrap-aligned by the app thread so
-    // the band re-enters seamlessly.
-    let sweep = matches!(o.phase, Phase::Scanning { .. }) || t < anim::reveal_pass_secs();
-    if sweep {
-        let band = anim::sweep_band(anim::scan_phase(t));
-        if let Some(mesh) = sweep_mesh(&sweep_strips(region, o.radius, band, clip), &local) {
-            p.add(Shape::mesh(mesh));
+        } => {
+            let band = anim::sweep_band(anim::scan_phase(anchor.elapsed().as_secs_f32()));
+            if let Some(mesh) = sweep_mesh(&sweep_strips(o.region.to_f32(), o.radius, band, monitor.bounds.to_f32()), &local) {
+                p.add(Shape::mesh(mesh));
+            }
+            ctx.request_repaint_after(REPAINT_FLOOR);
+            false
         }
-    }
-    if let Phase::Lifted {
-        dpi,
-        outcome,
-        ..
-    } = &o.phase
-    {
-        bubbles(p, &local, clip, region, *dpi, outcome, t);
-    }
-    if animating {
-        ctx.request_repaint_after(REPAINT_FLOOR);
+        Phase::Lifted {
+            req,
+            outcome,
+        } => {
+            let id = popup_id(*req);
+            let expanded = ctx.data(|d| {
+                d.get_temp::<bool>(id.with("expanded"))
+                    .unwrap_or_default()
+            });
+            let screen = ctx.viewport_rect().shrink(GAP);
+            let text_color = Color32::from_rgb(236, 238, 244);
+            let text = &outcome.full_text;
+            let scale = local.ppp;
+            let height_at_width = |width| {
+                let inset = 2.0 * (PAD + TEXT_INSET);
+                let text_height = visible_text_height(&layout_text(ctx, text, width - inset, text_color));
+                ((text_height + BODY_OFFSET + inset) * scale).ceil() / scale
+            };
+            let selection = local.rect(o.region.to_f32());
+            let tray = tray.map(|r| local.rect(r.to_f32()));
+            let width = 490.0_f32.min(screen.width());
+            let compact = place_popup(screen, selection, tray, egui::vec2(width, height_at_width(width).min(240.0)));
+            let rect = if expanded {
+                let (mut space, grow_left, grow_up) = expanded_space(screen, selection, tray, compact);
+                let width = space.width().min(EXPANDED_WIDTH);
+                let height = height_at_width(width)
+                    .max(compact.height())
+                    .min(EXPANDED_HEIGHT)
+                    .min(space.height());
+                if grow_left {
+                    space.min.x = space.right() - width;
+                } else {
+                    space.max.x = space.left() + width;
+                }
+                if grow_up {
+                    space.min.y = space.bottom() - height;
+                } else {
+                    space.max.y = space.top() + height;
+                }
+                space
+            } else {
+                compact
+            };
+            ctx.data_mut(|d| d.insert_temp(id.with("bounds"), rect));
+
+            let mut over_button = false;
+            egui::Area::new(id)
+                .order(egui::Order::Middle)
+                .fixed_pos(rect.min)
+                .fade_in(false)
+                .constrain(false)
+                .show(ctx, |ui| {
+                    ui.set_width(rect.width());
+                    let frame = theme::tray_frame();
+                    // Frame::paint takes its content rectangle, inside the inset and stroke.
+                    ui.painter()
+                        .add(frame.paint(rect.shrink(tokens::PAD)));
+                    ui.set_clip_rect(rect);
+                    let inner = rect.shrink(PAD);
+                    let header = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), HEADER_HEIGHT));
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(header)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        |ui| {
+                            let label = if expanded { "Restore" } else { "Expand" };
+                            let button = widgets::text_action(ui, label, id.with("size"), egui::vec2(84.0, HEADER_HEIGHT));
+                            over_button = button.contains_pointer();
+                            if button.clicked() {
+                                ctx.data_mut(|d| d.insert_temp(id.with("expanded"), !expanded));
+                                ctx.request_repaint();
+                            }
+                        },
+                    );
+                    ui.painter().text(
+                        header.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        "Recognized text",
+                        FontId::new(14.0, crate::ui::fonts::SEMIBOLD.clone()),
+                        text_color,
+                    );
+                    let divider_y = header.bottom() + SECTION_GAP + tokens::DIVIDER.width / 2.0;
+                    ui.painter()
+                        .hline(inner.x_range(), divider_y, tokens::DIVIDER);
+                    let text_box = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.top() + BODY_OFFSET), inner.max);
+                    ui.painter()
+                        .rect_stroke(text_box, tokens::RADIUS, tokens::DIVIDER, egui::StrokeKind::Inside);
+                    let body = text_box.shrink(TEXT_INSET);
+                    if body.height() <= 0.0 {
+                        return;
+                    }
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                        ui.set_clip_rect(body.intersect(rect));
+                        let draw_text = |ui: &mut egui::Ui| {
+                            let mut text = text.as_str();
+                            let mut layouter = |ui: &egui::Ui, value: &dyn egui::TextBuffer, width: f32| {
+                                layout_text(ui.ctx(), value.as_str(), width, text_color)
+                            };
+                            ui.add(
+                                egui::TextEdit::multiline(&mut text)
+                                    .id(text_id(*req))
+                                    .font(FontId::proportional(TEXT_SIZE))
+                                    .layouter(&mut layouter)
+                                    .margin(egui::Margin::ZERO)
+                                    .frame(egui::Frame::NONE)
+                                    .desired_rows(1)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        };
+                        let ink_height = visible_text_height(&layout_text(ctx, text, body.width(), text_color));
+                        // For a fitting result the visible last glyph defines the bottom inset.
+                        if ink_height <= body.height() + 0.5 / scale {
+                            draw_text(ui);
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .max_height(body.height())
+                                .min_scrolled_height(0.0)
+                                .auto_shrink([false, false])
+                                .show(ui, draw_text);
+                        }
+                    });
+                });
+            over_button
+        }
     }
 }
 
@@ -318,139 +483,11 @@ pub fn sweep_mesh(rows: &[(f32, f32, f32, f32)], local: &Local) -> Option<Mesh> 
 /// and nothing yet revealed — is where the whole page's glyphs enter the
 /// atlas, which is why a line below its reveal time is measured before it is
 /// skipped.
-fn bubbles(p: &Painter, local: &Local, clip: ScreenRectF, region: ScreenRectF, dpi: f32, outcome: &OcrOutcome, t: f32) {
-    for line in outcome
-        .lines
-        .iter()
-        .filter(|l| !l.text.trim().is_empty())
-    {
-        let mut font_px = bubble_font_px(line.rect.height());
-        let lay = |px: f32| {
-            p.layout_no_wrap(
-                line.text.clone(),
-                FontId::new(px / local.ppp, FontFamily::Proportional),
-                Color32::PLACEHOLDER,
-            )
-        };
-        let mut galley = lay(font_px);
-        // One shrink-and-relayout pass at most, against the pre-shrink
-        // padding (slightly conservative, and it bounds the work per line).
-        let shrink = fit_shrink(galley.size().x * local.ppp, region.width(), bubble_pad_h(font_px));
-        if shrink < 1.0 {
-            font_px = (font_px * shrink).floor().max(MIN_FONT_PX);
-            galley = lay(font_px);
-        }
-
-        // The pill's metrics scale with the bubble's own font, not with the
-        // monitor's DPI: a headline bubble keeps the chip's proportions
-        // rather than wearing an 11 pt chip's frame.
-        let pad_h = bubble_pad_h(font_px);
-        let pad_v = (pill::PAD_V * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let radius = (pill::RADIUS * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let text = galley.size() * local.ppp;
-        let (w, h) = (2.0 * pad_h + text.x, 2.0 * pad_v + font_px * 1.2);
-        let x = bubble_x(line.rect.left() - pad_h, w, region.left(), region.right());
-        let cy = (line.rect.top() + line.rect.bottom()) / 2.0;
-
-        let e = anim::reveal_progress(t, anim::line_rel_top(line.rect.top(), region.top(), region.height()));
-        if e <= 0.001 {
-            continue;
-        }
-        let dy = -e * anim::LIFT_PX * dpi;
-        let rect = ScreenRectF::from_xy_size(x, cy - h / 2.0 + dy, w, h);
-        if !aabb_intersects(rect, clip) {
-            continue;
-        }
-        // Pixel rounding off, so the rise is sub-pixel smooth rather than
-        // stepping four times over its 0.28 s.
-        p.add(pill::body(local.rect(rect), radius / local.ppp, e, true).with_round_to_pixels(false));
-        p.galley(
-            local.pos(x + pad_h, rect.top() + (h - text.y) / 2.0),
-            galley,
-            pill::TEXT.gamma_multiply(e),
-        );
-    }
-}
-
-/// Conservative bounding rect (virtual-desktop px) that every bubble of this
-/// outcome is guaranteed to stay inside, computed WITHOUT laying anything
-/// out — the whole point is to let a host decide it draws nothing before it
-/// measures a page. Overestimates on purpose:
-///
-/// * Left edge: [`bubble_x`] clamps every pill to at least the region's left
-///   edge, so the region's own left is exact.
-/// * Width: bounded by characters × 1.5 em — the widest real advances are
-///   about 1 em (full-width CJK; Latin is nearer 0.6) and the extra half em
-///   absorbs any exotic fallback face. Fit-shrink only ever narrows.
-/// * Vertically: a pill is centred on its line and its height is padding
-///   plus one line box, so a full bubble height either side of the line's
-///   centre covers both directions; the rise only ever moves bubbles up.
-fn estimated_bubble_bounds(lines: &[OcrLine], region: ScreenRectF, dpi: f32) -> ScreenRectF {
-    let mut right = region.right();
-    let mut top = region.top();
-    let mut bottom = region.bottom();
-    for line in lines {
-        let font_px = bubble_font_px(line.rect.height());
-        let pad_h = bubble_pad_h(font_px);
-        let pad_v = (pill::PAD_V * font_px / pill::FONT_PT)
-            .floor()
-            .max(2.0);
-        let bubble_h = pad_v * 2.0 + font_px * 1.2;
-        let est_w = pad_h * 2.0 + line.text.chars().count() as f32 * font_px * 1.5;
-        let left = bubble_x(line.rect.left() - pad_h, est_w, region.left(), region.right());
-        right = right.max(left + est_w);
-        let cy = (line.rect.top() + line.rect.bottom()) * 0.5;
-        top = top.min(cy - bubble_h);
-        bottom = bottom.max(cy + bubble_h);
-    }
-    ScreenRectF::from_exact(region.left(), top - anim::LIFT_PX * dpi, right, bottom)
-}
-
-/// Horizontal padding for a bubble of the given font — the chip's padding
-/// scaled to the bubble's own type size.
-fn bubble_pad_h(font_px: f32) -> f32 {
-    (pill::PAD_H * font_px / pill::FONT_PT)
-        .floor()
-        .max(2.0)
-}
-
-/// Font size that renders text at visually the same height as the recognised
-/// line — see [`FONT_FRACTION`]. Floored to a whole pixel: sub-pixel sizes
-/// are indistinguishable at these magnitudes, and whole ones let two lines
-/// of the same height share one set of rasterised glyphs.
-fn bubble_font_px(line_h: f32) -> f32 {
-    (line_h * FONT_FRACTION)
-        .floor()
-        .max(MIN_FONT_PX)
-}
-
-/// How much the font must shrink for the bubble to fit the region's width:
-/// 1.0 when it already fits, down to [`MIN_FIT_SHRINK`] otherwise.
-fn fit_shrink(text_w: f32, region_w: f32, pad_h: f32) -> f32 {
-    let avail = region_w - 2.0 * pad_h;
-    if text_w <= avail || text_w <= 0.0 || avail <= 0.0 {
-        return 1.0;
-    }
-    (avail / text_w).clamp(MIN_FIT_SHRINK, 1.0)
-}
-
-/// Clamp the bubble's left edge into the region. When the bubble is wider
-/// than the region (the floor-font overhang case) it left-aligns, keeping
-/// the START of the text — the reading anchor — inside the selection.
-fn bubble_x(desired_left: f32, bubble_w: f32, region_left: f32, region_right: f32) -> f32 {
-    desired_left.clamp(region_left, (region_right - bubble_w).max(region_left))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::interaction::InteractionState;
     use crate::ui::shared::monitor_index_at;
-    use flicksnap_shared::geometry::ScreenPointF;
 
     fn region() -> ScreenRectF {
         ScreenRectF::from_xy_size(100.0, 200.0, 400.0, 300.0)
@@ -487,9 +524,9 @@ mod tests {
         }
     }
 
-    fn outcome(lines: Vec<OcrLine>) -> Arc<OcrOutcome> {
+    fn outcome() -> Arc<OcrOutcome> {
         Arc::new(OcrOutcome {
-            lines,
+            lines: Vec::new(),
             full_text: String::new(),
             text_angle: 0.0,
         })
@@ -567,95 +604,55 @@ mod tests {
         assert!(sweep_strips(r, 0.0, 0.5, elsewhere).is_empty());
     }
 
-    /// The reach rule: a host draws the overlay when it meets the region or
-    /// the bubbles' conservative bound, and nothing when it meets neither.
     #[test]
-    fn a_host_whose_monitor_misses_region_and_bubble_bounds_gets_no_inputs() {
+    fn popup_stays_on_screen_and_clear_of_the_tray() {
+        let screen = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(880.0, 640.0));
+        let selection = egui::Rect::from_min_size(egui::pos2(120.0, 100.0), egui::vec2(310.0, 105.0));
+        let tray = egui::Rect::from_min_size(egui::pos2(400.0, 340.0), egui::vec2(340.0, 42.0));
+        let compact = place_popup(screen, selection, Some(tray), egui::vec2(400.0, 140.0));
+        assert!(screen.contains_rect(compact) && !compact.intersects(selection) && !compact.intersects(tray));
+        let (space, _, _) = expanded_space(screen, selection, Some(tray), compact);
+        assert_eq!(space.min, compact.min);
+        assert!(screen.contains_rect(space) && !space.intersects(selection) && !space.intersects(tray));
+        assert!(space.contains_rect(compact) && space.height() > compact.height());
+
+        let compact = place_popup(screen, screen, Some(tray), egui::vec2(720.0, 560.0));
+        let (space, _, _) = expanded_space(screen, screen, Some(tray), compact);
+        assert!(screen.contains_rect(space) && !space.intersects(tray));
+        assert!(space.contains_rect(compact) && space.width() >= 200.0 && space.height() >= 200.0);
+    }
+
+    #[test]
+    fn popup_expands_away_from_the_selection() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        let selection = egui::Rect::from_min_max(egui::pos2(750.0, 500.0), screen.max);
+        let size = egui::vec2(400.0, 140.0);
+
+        let compact = place_popup(screen, selection, None, size);
+        let (space, grow_left, grow_up) = expanded_space(screen, selection, None, compact);
+        assert!(grow_left && !grow_up);
+        assert_eq!(space.right_top(), compact.right_top());
+        assert!(space.width() > compact.width() && !space.intersects(selection));
+
+        let selection = egui::Rect::from_min_max(egui::pos2(200.0, 500.0), egui::pos2(800.0, 660.0));
+        let compact = place_popup(screen, selection, None, size);
+        let (space, grow_left, grow_up) = expanded_space(screen, selection, None, compact);
+        assert!(!grow_left && grow_up);
+        assert_eq!(space.left_bottom(), compact.left_bottom());
+        assert!(space.height() > compact.height() && !space.intersects(selection));
+    }
+
+    #[test]
+    fn lifted_panel_stays_on_the_tray_monitor() {
         let m = monitors();
         let mut input = InteractionState::new();
-        input.captured = true;
-        input.virtual_cursor = ScreenPointF::new(300.0, 400.0);
-        let region = ScreenRect::from_xy_size(100, 200, 400, 300);
-
-        input.ocr = OcrState::Scanning {
-            anchor: Instant::now(),
-            req: 1,
-            region,
-        };
-        assert!(inputs(0, &m[0], &ctx(&input, &m)).is_some(), "the region's own host");
-        assert!(inputs(1, &m[1], &ctx(&input, &m)).is_none(), "a monitor the region misses");
-
-        // A line hugging the region's right edge whose bubble is far wider
-        // than the region: the overhang reaches over the seam even though
-        // the region does not.
-        let line = OcrLine {
-            text: "a".repeat(200),
-            rect: ScreenRectF::from_xy_size(1800.0, 250.0, 100.0, 20.0),
-        };
         input.ocr = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
-            region: ScreenRect::from_xy_size(1000, 200, 900, 300),
-            dpi_scale: 1.0,
-            outcome: outcome(vec![line]),
+            region: ScreenRect::from_xy_size(1700, 200, 350, 300),
+
+            outcome: outcome(),
         };
         assert!(inputs(0, &m[0], &ctx(&input, &m)).is_some());
-        assert!(
-            inputs(1, &m[1], &ctx(&input, &m)).is_some(),
-            "the overhanging bubble reaches the neighbour"
-        );
-
-        // Nothing at all outside the two drawing phases.
-        input.ocr = OcrState::Retracting {
-            anchor: Instant::now(),
-        };
-        assert!(inputs(0, &m[0], &ctx(&input, &m)).is_none());
-        input.ocr = OcrState::Idle;
-        assert!(inputs(0, &m[0], &ctx(&input, &m)).is_none());
-    }
-
-    /// The size mapping is what makes a bubble read as "this line, lifted":
-    /// proportional to the source, whole-pixel, floored at legibility.
-    #[test]
-    fn font_tracks_line_height_with_a_floor() {
-        assert_eq!(bubble_font_px(100.0), 82.0);
-        // 20 * 0.82 = 16.4 -> floored to a whole pixel.
-        assert_eq!(bubble_font_px(20.0), 16.0);
-        // Tiny source lines hit the legibility floor instead of vanishing.
-        assert_eq!(bubble_font_px(4.0), MIN_FONT_PX);
-        assert_eq!(bubble_font_px(0.0), MIN_FONT_PX);
-    }
-
-    /// Fit policy: no shrink when it fits, proportional shrink when it does
-    /// not, hard floor after which overhang is accepted.
-    #[test]
-    fn fit_shrink_clamps_between_floor_and_one() {
-        // Fits: untouched.
-        assert_eq!(fit_shrink(100.0, 200.0, 6.0), 1.0);
-        // Slightly over: shrinks by exactly the overflow ratio.
-        let s = fit_shrink(200.0, 166.0, 8.0); // avail = 150
-        assert!((s - 0.75).abs() < 1e-3);
-        // Wildly over: floored, never microscopic.
-        assert_eq!(fit_shrink(10_000.0, 200.0, 6.0), MIN_FIT_SHRINK);
-        // Degenerate inputs must not divide by zero or go negative.
-        assert_eq!(fit_shrink(0.0, 200.0, 6.0), 1.0);
-        assert_eq!(fit_shrink(100.0, 4.0, 6.0), 1.0);
-    }
-
-    /// Placement policy: pinned to the line's left edge, clamped inside the
-    /// region, and left-aligned (text start visible) when wider than it.
-    #[test]
-    fn bubble_x_clamps_and_left_aligns_overhang() {
-        // Room on both sides: exactly where the line asked.
-        assert_eq!(bubble_x(50.0, 100.0, 0.0, 400.0), 50.0);
-        // Would poke out left: clamped to the region's left edge.
-        assert_eq!(bubble_x(-10.0, 100.0, 0.0, 400.0), 0.0);
-        // Would poke out right: pulled back inside.
-        assert_eq!(bubble_x(350.0, 100.0, 0.0, 400.0), 300.0);
-        // Wider than the region: left-aligned overhang.
-        assert_eq!(bubble_x(20.0, 500.0, 0.0, 400.0), 0.0);
-        // Negative-origin regions (a monitor left of the primary).
-        assert_eq!(bubble_x(-1900.0, 100.0, -1920.0, -1520.0), -1900.0);
-        assert_eq!(bubble_x(-1500.0, 100.0, -1920.0, -1520.0), -1620.0);
+        assert!(inputs(1, &m[1], &ctx(&input, &m)).is_none());
     }
 }

@@ -70,16 +70,56 @@ impl StackedButton {
                     .inner_margin(Margin::symmetric(self.pad_h as i8, 0))
                     .corner_radius(tokens::RADIUS),
             );
-        // Allocate first so the fill can be chosen from this pass's hover
-        // state, then paint: one rect at the blended colour, never a
-        // second translucent rect over the group.
-        let mut allocated = layout.allocate(ui);
-        let t = ui
-            .ctx()
-            .animate_bool_with_time(self.id.with("hover"), allocated.response.hovered(), tokens::HOVER_FADE_SECS);
-        allocated.container.frame.fill = theme::hover_fill(self.base, self.veil, t);
-        allocated.paint(ui).response
+        paint_button(ui, layout, self.id, self.base, self.veil)
     }
+}
+
+/// A labeled action using the same segment fill, hover and corners as a tray tile.
+pub fn text_action(ui: &mut Ui, label: &str, id: Id, size: Vec2) -> Response {
+    use egui::emath::GuiRounding;
+
+    let tone = super::model::GroupTone::Secondary;
+    let (_, rect) = ui.allocate_space(size);
+    let response = ui
+        .interact(rect, id, Sense::CLICK)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = button_fill(
+        ui,
+        id,
+        response.hovered(),
+        theme::group_fill(tone, Color32::WHITE),
+        theme::hover_veil(tone),
+    );
+    let ppp = ui.ctx().pixels_per_point();
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::FontId::new(14.0, crate::ui::fonts::SEMIBOLD.clone()),
+        Color32::WHITE,
+    );
+    let rect = rect.round_to_pixels(ppp);
+    // Center the font's line box vertically so labels in the same font share
+    // a baseline even when only one label has a descender.
+    let center = egui::vec2(galley.mesh_bounds.center().x, galley.rect.center().y);
+    let pos = (rect.center() - center).round_to_pixels(ppp);
+    let stroke = egui::Stroke::new(1.0 / ppp, tokens::RING.color);
+    ui.painter()
+        .rect(rect, tokens::RADIUS, fill, stroke, egui::StrokeKind::Inside);
+    ui.painter()
+        .galley(pos, galley, Color32::WHITE);
+    response
+}
+
+fn button_fill(ui: &Ui, id: Id, hovered: bool, base: Color32, veil: f32) -> Color32 {
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hover"), hovered, tokens::HOVER_FADE_SECS);
+    theme::hover_fill(base, veil, t)
+}
+
+fn paint_button(ui: &mut Ui, layout: WidgetAtom<'_>, id: Id, base: Color32, veil: f32) -> Response {
+    let mut allocated = layout.allocate(ui);
+    allocated.container.frame.fill = button_fill(ui, id, allocated.response.hovered(), base, veil);
+    allocated.paint(ui).response
 }
 
 /// `key` style: a `KEY_TILE` square, the icon beside the accelerator letter

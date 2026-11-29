@@ -108,30 +108,15 @@ pub enum OcrState {
         req: u64,
         region: ScreenRect,
     },
-    /// Lines recognized; the reveal pass sweeps top→bottom raising them,
-    /// and the OCR button set is live.
-    /// `req` is the id of the request that produced `outcome` (same
-    /// counter Scanning carries): unique within the cycle, so the overlay's
-    /// inputs compare on it instead of the recognised text — an `Arc`
-    /// address could be reused by a later outcome, an id cannot.
-    /// `dpi_scale` is the scale of the monitor containing the region's
-    /// center — ONE value for all lift geometry, so a line crossing a
-    /// mixed-DPI seam moves by the same physical amount on both halves
-    /// instead of tearing at the seam.
+    /// OCR is ready and the result panel and action tray are available.
+    /// The host keys its text widget and layout inputs on the request ID.
     Lifted {
-        anchor: Instant,
         req: u64,
         region: ScreenRect,
-        dpi_scale: f32,
+
         outcome: Arc<OcrOutcome>,
     },
-    /// BACK/Escape pressed. The text does NOT animate out — every bubble
-    /// and crop vanishes on the first frame of this phase (see
-    /// `anim::RETRACT_DURATION_SECS`) — so all this phase does is fade the
-    /// region's dim/desaturation back to color, which is why it carries
-    /// no outcome: there is nothing left to draw that needs one. The app
-    /// thread flips to `Idle` once `anchor.elapsed()` passes the fade
-    /// duration.
+    /// Back/Escape dismissed the result. Fade the selection back to color.
     Retracting {
         anchor: Instant,
     },
@@ -418,10 +403,9 @@ mod tests {
         input.selection_radius = 16.0;
         input.scroll_pick_mode = true;
         input.ocr = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
             region: ScreenRect::from_xy_size(1, 1, 10, 10),
-            dpi_scale: 1.0,
+
             outcome: dummy_outcome(),
         };
         input.ocr_notice = Some(OcrNotice {
@@ -466,10 +450,9 @@ mod tests {
         assert!(scanning.hides_panel());
 
         let lifted = OcrState::Lifted {
-            anchor: Instant::now(),
             req: 1,
             region,
-            dpi_scale: 1.0,
+
             outcome: dummy_outcome(),
         };
         assert!(lifted.active());
