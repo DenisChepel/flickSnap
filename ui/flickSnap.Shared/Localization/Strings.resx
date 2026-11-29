@@ -286,4 +286,7 @@
   <data name="Video_RenderWouldReplaceSource" xml:space="preserve">
     <value>Choose a different name or folder. This file is used by the video project.</value>
   </data>
+  <data name="ColorPicker_Opacity" xml:space="preserve">
+    <value>Opacity</value>
+  </data>
 </root>

@@ -129,7 +129,10 @@
         <Style Selector="^.uniform-frame /template/ Border#_panel">
             <Setter Property="Margin" Value="{x:Static tray:TrayTokens.UniformEngagedInset}" />
         </Style>
-        <Style Selector="^.uniform-frame /template/ ItemsPresenter#PART_ItemsPresenter">
+        <Style Selector="^.uniform-frame[IsEngaged=False] /template/ Border#_panel">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="^.uniform-frame /template/ ItemsPresenter#PART_ItemsPresenter">
             <Setter Property="Margin" Value="0" />
         </Style>
     </ControlTheme>

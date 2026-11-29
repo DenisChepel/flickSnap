@@ -106,30 +106,22 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             dotKeyFilter.DefaultValue = SelectedItemViewModel.DefaultKeystrokeFilterOption;
 
             btnFont.Click += async (_, _) => await PickFontAsync();
-            colorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            colorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.TextColorHex, hex => _vm.TextColorHex = hex);
-            surroundColorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            surroundColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.SurroundColorHex, hex => _vm.SurroundColorHex = hex);
-            cursorClickColorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            cursorClickColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.CursorClickColorHex, hex => _vm.CursorClickColorHex = hex);
-            backgroundColorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            backgroundColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.BackgroundColorHex, hex => _vm.BackgroundColorHex = hex);
-            shapeStrokeColorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            shapeStrokeColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.ShapeStrokeColorHex, hex => _vm.ShapeStrokeColorHex = hex);
-            shapeFillColorWell.PointerPressed += (_, e) => OpenColorPicker(e,
+            shapeFillColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.ShapeFillColorHex, hex => _vm.ShapeFillColorHex = hex);
             miniColor.Canceled += (_, _) => colorPopup.IsOpen = false;
 
             DataContextChanged += (_, _) => AttachViewModel(DataContext as SelectedItemViewModel);
             ActualThemeVariantChanged += (_, _) => RefreshGroupIcon();
-        }
-
-        protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
-        {
-            base.OnAttachedToVisualTree(e);
-
-            // the mini picker's "pop out to the full dialog" needs an owner window
-            miniColor.ParentWindow = TopLevel.GetTopLevel(this) as Window;
         }
 
         /// <summary>Puts the caret in the text card's own box, with the placeholder text selected so
@@ -369,7 +361,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
         /// <summary>Every color row opens the one mini picker in place; the row supplies which
         /// value it reads and writes.</summary>
-        private void OpenColorPicker(PointerPressedEventArgs e, Func<string> read, Action<string> write)
+        private void OpenColorPicker(Control anchor, PointerPressedEventArgs e, Func<string> read, Action<string> write)
         {
             if (_vm == null)
                 return;
@@ -377,7 +369,8 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             if (!Color.TryParse(read() ?? "", out var current))
                 current = Colors.White;
 
-            miniColor.Reset(current, c => write($"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}"));
+            miniColor.Reset(current, c => write($"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}"), colorPopup);
+            colorPopup.PlacementTarget = anchor;
             colorPopup.IsOpen = true;
             e.Handled = true;
         }

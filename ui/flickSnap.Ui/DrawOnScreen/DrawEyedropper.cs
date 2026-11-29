@@ -9,7 +9,7 @@ using FlickSnap.Util;
 
 namespace FlickSnap.UI.DrawOnScreen;
 
-internal sealed class DrawEyedropper(Action<Color> picked, Action<double, PixelPoint> zoom, Action<bool> pan)
+internal sealed class DrawEyedropper(Action<Color> picked, Action<double, PixelPoint> zoom, Action<bool> pan, Action stopped = null)
 {
     private readonly List<DrawEyedropperWindow> _windows = new();
     private Window _owner;
@@ -51,6 +51,7 @@ internal sealed class DrawEyedropper(Action<Color> picked, Action<double, PixelP
         _windows.Clear();
         _owner = null;
         pan?.Invoke(false);
+        stopped?.Invoke();
     }
 
     private void Finish(Color? color)

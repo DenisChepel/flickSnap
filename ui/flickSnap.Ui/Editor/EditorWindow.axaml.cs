@@ -233,7 +233,6 @@ namespace FlickSnap.UI
             ApplyUploadsMode();
             SettingsRoot.Current.Uploads.PropertyChanged += Uploads_PropertyChanged;
 
-            miniColor.ParentWindow = this;
             miniColor.Canceled += (_, _) => miniColorPopup.IsOpen = false;
             InitStyleFields();
 
@@ -639,11 +638,7 @@ namespace FlickSnap.UI
             // TextBox bail-out so the keys still work from the hex field. The picker hooks its own
             // popup root as well — that path handles the usual case where the popup holds focus.
             if (miniColorPopup.IsOpen && (e.Key == Key.Escape || e.Key == Key.Enter)) {
-                if (e.Key == Key.Enter)
-                    miniColor.Accept();
-                else
-                    miniColor.Cancel();
-                e.Handled = true;
+                miniColor.HandleKeyDown(sender, e);
                 return;
             }
 
@@ -1726,7 +1721,7 @@ namespace FlickSnap.UI
         {
             _colorSwatchToRefocus = swatch;
             miniColorPopup.PlacementTarget = swatch;
-            miniColor.Reset(current, write);
+            miniColor.Reset(current, write, miniColorPopup);
             miniColorPopup.IsOpen = true;
         }
 

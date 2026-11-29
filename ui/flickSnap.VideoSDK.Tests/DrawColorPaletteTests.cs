@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -205,14 +206,255 @@ public class DrawColorPaletteTests
     private static void SendKey(Control control, Key key) =>
         control.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key });
 
+    [AvaloniaFact]
+    public void Editor_palette_uses_the_theme_border_without_glow_and_keeps_existing_opacity()
+    {
+        var draw = CreatePalette();
+        var editor = new EditorColorPalette();
+        var initial = Color.FromArgb(128, 255, 0, 0);
+        var changes = new List<Color>();
+        editor.Reset(initial, changes.Add);
+        var host = new Window { Content = editor, RequestedThemeVariant = ThemeVariant.Light };
+        var lightBorder = Brushes.LightGray;
+        var darkBorder = Brushes.Gray;
+        host.Resources.ThemeDictionaries[ThemeVariant.Light] = new ResourceDictionary { ["SemiColorBorder"] = lightBorder };
+        host.Resources.ThemeDictionaries[ThemeVariant.Dark] = new ResourceDictionary { ["SemiColorBorder"] = darkBorder };
+        draw.Show();
+        host.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var drawFrame = Assert.IsType<FloatingTray>(draw.Content);
+            var editorFrame = Assert.Single(editor.GetVisualDescendants().OfType<FloatingTray>());
+            Assert.Equal(ThemeVariant.Dark, editorFrame.ActualThemeVariant);
+            Assert.Equal(drawFrame.Bounds.Width + 1, editorFrame.Bounds.Width);
+            Assert.True(editorFrame.Bounds.Height > drawFrame.Bounds.Height);
+            Assert.Equal(new Thickness(2), editorFrame.BorderThickness);
+            Assert.Same(lightBorder, editorFrame.BorderBrush);
+            host.RequestedThemeVariant = ThemeVariant.Dark;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(darkBorder, editorFrame.BorderBrush);
+            Assert.False(editorFrame.IsEngaged);
+            Assert.Equal(default(BoxShadows), editorFrame.Shadow);
+            Assert.Equal(default(Thickness), editorFrame.Margin);
+            var drawHex = Assert.Single(drawFrame.GetVisualDescendants().OfType<TextBox>());
+            var editorHex = editorFrame.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Hex");
+            Assert.Equal(drawHex.Text.TrimStart('#'), editorHex.Text);
+            var percent = editorFrame.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Opacity");
+            Assert.Equal("50", percent.Text);
+            Assert.Empty(changes);
+
+            Assert.True(editorHex.Focus());
+            editorHex.Text = "#05ABF080";
+            SendKey(editorHex, Key.Enter);
+            Assert.Equal(Color.FromArgb(128, 5, 171, 240), Assert.Single(changes));
+            SendKey(editorHex, Key.Escape);
+            Assert.Equal(initial, changes.Last());
+        }
+        finally
+        {
+            host.Close();
+            draw.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Editor_opacity_and_css_hex_stay_in_sync_during_edits()
+    {
+        var draw = CreatePalette();
+        var editor = new EditorColorPalette();
+        var changes = new List<Color>();
+        editor.Reset(Color.FromRgb(5, 171, 240), changes.Add);
+        var host = new Window { Content = editor };
+        host.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var hex = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Hex");
+            var percent = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Opacity");
+            var sliders = editor.GetVisualDescendants().OfType<ChannelSlider>().ToArray();
+            var opacity = sliders.Single(slider => slider.ValueMax == 255);
+            var hue = sliders.Single(slider => slider.ValueMax == 360);
+            Assert.Equal(hue.GetType(), opacity.GetType());
+            Assert.Equal(hue.Bounds.Size, opacity.Bounds.Size);
+            var gradient = Assert.IsType<LinearGradientBrush>(opacity.SliderBrush);
+            Assert.Equal(new RelativePoint(8, 0, RelativeUnit.Absolute), gradient.StartPoint);
+            Assert.Equal(new RelativePoint(opacity.Bounds.Width - 8, 0, RelativeUnit.Absolute), gradient.EndPoint);
+            Assert.Equal(255, opacity.Value);
+            Assert.Equal("05ABF0", hex.Text);
+            Assert.Empty(changes);
+
+            var center = opacity.TranslatePoint(new Point(opacity.Bounds.Width / 2, opacity.Bounds.Height / 2), host).Value;
+            host.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+            host.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal(Color.FromArgb(128, 5, 171, 240), changes.Last());
+            Assert.Equal("50", percent.Text);
+
+            SendKey(opacity, Key.Home);
+            Assert.Equal(0, changes.Last().A);
+            Assert.Equal("0", percent.Text);
+            SendKey(hue, Key.Home);
+            Assert.Equal(0, changes.Last().A);
+
+            Assert.True(hex.Focus());
+            hex.Text = "#12345640";
+            SendKey(hex, Key.Enter);
+            Assert.Equal(64, opacity.Value);
+            Assert.Equal(Color.FromArgb(64, 18, 52, 86), changes.Last());
+            Assert.Equal(Color.FromArgb(0, 18, 52, 86), gradient.GradientStops[0].Color);
+            Assert.Equal(Color.FromRgb(18, 52, 86), gradient.GradientStops[1].Color);
+
+            SendKey(opacity, Key.End);
+            Assert.Equal(255, changes.Last().A);
+            Assert.Equal("123456", hex.Text);
+            Assert.Equal("100", percent.Text);
+
+            var format = Assert.Single(editor.GetVisualDescendants().OfType<ComboBox>());
+            format.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(hex.IsEffectivelyVisible);
+            var red = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "R");
+            Assert.True(red.IsEffectivelyVisible);
+            Assert.Equal("18", red.Text);
+            Assert.All(editor.GetVisualDescendants().OfType<TextBox>().Where(box => box.Name is "R" or "G" or "B"),
+                box => Assert.Equal(3, box.MaxLength));
+            Assert.True(red.Focus());
+            var presenter = Assert.Single(red.GetVisualDescendants().OfType<TextPresenter>());
+            Assert.Equal(0.5, presenter.LetterSpacing);
+            red.Text = "200";
+            SendKey(red, Key.Enter);
+            Assert.Equal(Color.FromRgb(200, 52, 86), changes.Last());
+            var writes = changes.Count;
+            red.Text = "256";
+            SendKey(red, Key.Enter);
+            Assert.Equal(writes, changes.Count);
+            Assert.Equal("200", red.Text);
+
+            Assert.True(percent.Focus());
+            percent.Text = "25";
+            SendKey(percent, Key.Enter);
+            Assert.Equal(64, opacity.Value);
+            Assert.Equal(Color.FromArgb(64, 200, 52, 86), changes.Last());
+            format.SelectedIndex = 0;
+            Assert.Equal("C83456", hex.Text);
+            Assert.Equal("25", percent.Text);
+            writes = changes.Count;
+            foreach (var invalid in new[] { "25.5", "-1", "101", "1000" })
+            {
+                percent.SelectAll();
+                percent.SelectedText = invalid;
+                Assert.Equal("25", percent.Text);
+            }
+            percent.SelectAll();
+            percent.SelectedText = "100";
+            Assert.Equal("100", percent.Text);
+            percent.SelectAll();
+            percent.SelectedText = "25";
+            SendKey(percent, Key.Enter);
+            Assert.Equal(writes, changes.Count);
+            Assert.Equal("25", percent.Text);
+        }
+        finally
+        {
+            host.Close();
+            draw.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Editor_palette_displays_every_alpha_value_in_both_formats_without_writing()
+    {
+        var draw = CreatePalette();
+        var editor = new EditorColorPalette();
+        var changes = new List<Color>();
+        editor.Reset(Colors.White, changes.Add);
+        var host = new Window { Content = editor };
+        host.Show();
+        try
+        {
+            var format = Assert.Single(editor.GetVisualDescendants().OfType<ComboBox>());
+            var opacity = editor.GetVisualDescendants().OfType<ChannelSlider>().Single(slider => slider.ValueMax == 255);
+            var percent = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Opacity");
+            foreach (var index in new[] { 0, 1 })
+            {
+                format.SelectedIndex = index;
+                Dispatcher.UIThread.RunJobs();
+                var label = Assert.Single(format.GetVisualDescendants().OfType<TextBlock>(),
+                    block => block.Text == (string)format.SelectedItem);
+                var fullLabel = new TextBlock { Text = label.Text, FontSize = label.FontSize, FontFamily = label.FontFamily };
+                fullLabel.Measure(Size.Infinity);
+                Assert.True(label.Bounds.Width >= fullLabel.DesiredSize.Width,
+                    $"{label.Text} needs {fullLabel.DesiredSize.Width} px, but has {label.Bounds.Width} px");
+
+                for (var alpha = 0; alpha <= 255; alpha++)
+                {
+                    editor.Reset(Color.FromArgb((byte)alpha, 255, 255, 255), changes.Add);
+                    Assert.Equal(alpha, opacity.Value);
+                    var expected = alpha is 0 or 255 ? alpha * 100 / 255 : Math.Clamp((alpha * 100 + 127) / 255, 1, 99);
+                    Assert.Equal(expected.ToString(System.Globalization.CultureInfo.InvariantCulture), percent.Text);
+                }
+            }
+            Assert.Empty(changes);
+        }
+        finally
+        {
+            host.Close();
+            draw.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Editor_presets_fit_one_row_and_wrap_when_constrained()
+    {
+        var draw = CreatePalette();
+        var editor = new EditorColorPalette();
+        var changes = new List<Color>();
+        editor.Reset(Color.FromArgb(0, 5, 171, 240), changes.Add);
+        var host = new Window { Content = editor };
+        host.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var hex = editor.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Hex");
+            var opacity = editor.GetVisualDescendants().OfType<ChannelSlider>().Single(slider => slider.ValueMax == 255);
+            Assert.Equal(0, opacity.Value);
+            Assert.Equal("05ABF0", hex.Text);
+            Assert.Empty(changes);
+            var presets = Assert.Single(editor.GetVisualDescendants().OfType<WrapPanel>());
+            var swatches = presets.Children.Cast<TraySwatch>().ToArray();
+            Assert.Equal(DrawPalette.Colors, swatches.Select(swatch => swatch.DotColor));
+            Assert.True(presets.TranslatePoint(default, host).Value.Y > hex.TranslatePoint(default, host).Value.Y);
+            Assert.All(swatches, swatch => Assert.Equal(swatches[0].Bounds.Y, swatch.Bounds.Y));
+
+            var last = swatches.Last();
+            var target = last.TranslatePoint(new Point(last.Bounds.Width / 2, last.Bounds.Height / 2), host).Value;
+            host.MouseDown(target, MouseButton.Left, RawInputModifiers.None);
+            host.MouseUp(target, MouseButton.Left, RawInputModifiers.None);
+            Assert.Equal(last.DotColor, Assert.Single(changes));
+            Assert.True(last.IsSelected);
+            Assert.Equal(DrawColorPaletteWindow.FormatHex(last.DotColor).TrimStart('#'), hex.Text);
+
+            presets.Width -= last.Bounds.Width;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(last.Bounds.Y > swatches[0].Bounds.Y);
+        }
+        finally
+        {
+            host.Close();
+            draw.Close();
+        }
+    }
+
     private static DrawColorPaletteWindow CreatePalette()
     {
         var app = Application.Current;
         app.Resources["IconDrawColorDropper"] = StreamGeometry.Parse("M0 0L12 12L0 12Z");
         // Headless gives each test a fresh application; the control's static constructor runs once.
-        if (!app.TryGetResource(typeof(FloatingTray), ThemeVariant.Dark, out _))
+        foreach (var control in new[] { typeof(FloatingTray), typeof(TraySwatch) })
         {
-            var uri = new Uri("avares://flickSnap/Controls/Tray/FloatingTray.axaml");
+            if (app.TryGetResource(control, ThemeVariant.Dark, out _))
+                continue;
+            var uri = new Uri($"avares://flickSnap/Controls/Tray/{control.Name}.axaml");
             app.Resources.MergedDictionaries.Add(new ResourceInclude(uri) { Source = uri });
         }
         return new DrawColorPaletteWindow(Colors.Red, new Size(800, 600));

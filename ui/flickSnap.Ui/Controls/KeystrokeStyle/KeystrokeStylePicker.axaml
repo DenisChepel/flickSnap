@@ -324,14 +324,10 @@
 
         <Popup
             x:Name="colorPopup"
-            HorizontalOffset="-5"
+            HorizontalOffset="-8"
             IsLightDismissEnabled="True"
-            Placement="Pointer"
-            VerticalOffset="-5">
-            <colors:MiniColorDialog
-                x:Name="miniColor"
-                Margin="10"
-                Realtime="True" />
+            Placement="LeftEdgeAlignedTop">
+            <colors:EditorColorPalette x:Name="miniColor" />
         </Popup>
     </Panel>
 </UserControl>

@@ -1,4 +1,4 @@
-﻿<local:SystemThemedWindow
+<local:SystemThemedWindow
     x:Class="FlickSnap.UI.EditorWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -702,21 +702,12 @@
 
         </Grid>
 
-        <!--  Anchored to the swatch that opened it (PlacementTarget is set in code), never to the
-              pointer: the pointer is only where the swatch is when the swatch was clicked, and a
-              keyboard open put the picker wherever the mouse happened to be sitting. The offsets
-              cancel the dialog's 10px shadow margin, so the popup's visible edge lines up with the
-              swatch's left edge and sits 2px under it.  -->
         <Popup
             x:Name="miniColorPopup"
-            HorizontalOffset="-10"
             IsLightDismissEnabled="True"
             Placement="BottomEdgeAlignedLeft"
-            VerticalOffset="-8">
-            <colors:MiniColorDialog
-                x:Name="miniColor"
-                Margin="10"
-                Realtime="True" />
+            VerticalOffset="14">
+            <colors:EditorColorPalette x:Name="miniColor" />
         </Popup>
 
         <!--  Calibrates the canvas's measure units from the selected measure: the user types what

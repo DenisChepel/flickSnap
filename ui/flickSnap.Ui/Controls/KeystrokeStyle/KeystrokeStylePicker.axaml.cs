@@ -49,14 +49,6 @@ namespace FlickSnap.UI.Controls
             miniColor.Canceled += (_, _) => colorPopup.IsOpen = false;
         }
 
-        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-        {
-            base.OnAttachedToVisualTree(e);
-
-            // the mini picker's "pop out to the full dialog" needs an owner window
-            miniColor.ParentWindow = TopLevel.GetTopLevel(this) as Window;
-        }
-
         private void OnPointerPressed(object sender, PointerPressedEventArgs e)
         {
             if (e.Source is not Visual source)
@@ -70,7 +62,8 @@ namespace FlickSnap.UI.Controls
                 return;
 
             Color current = Color.FromUInt32(row.Argb);
-            miniColor.Reset(current, c => row.Hex = $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}");
+            miniColor.Reset(current, c => row.Hex = $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}", colorPopup);
+            colorPopup.PlacementTarget = well;
             colorPopup.IsOpen = true;
             e.Handled = true;
         }
