@@ -158,12 +158,15 @@ namespace FlickSnap.VideoSDK.Tests
             }
         }
 
-        [AvaloniaFact]
-        public void Control_wheel_requests_zoom_even_without_a_backdrop()
+        [AvaloniaTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Control_wheel_requests_zoom_in_both_modes(bool frozen)
         {
             SettingsRoot.Current ??= new SettingsRoot();
             var screen = new DesktopScreen { Bounds = new PixelRect(0, 0, 800, 600) };
-            var window = new DrawOnScreenWindow(screen, SavedToolSettings.CreateDefault);
+            var backdrop = frozen ? new RenderTargetBitmap(new PixelSize(40, 30)) : null;
+            var window = new DrawOnScreenWindow(screen, SavedToolSettings.CreateDefault, backdrop);
             var requests = new List<(double Delta, Point Anchor)>();
             window.ZoomWheel += (delta, anchor) => requests.Add((delta, anchor));
 
@@ -176,6 +179,34 @@ namespace FlickSnap.VideoSDK.Tests
 
                 window.MouseWheel(pointer, new Vector(0, 0.5), RawInputModifiers.Control);
                 Assert.Equal((0.5, new Point(0.25, 0.5)), Assert.Single(requests));
+
+                var anchor = new Point(0.5, 0.5);
+                if (frozen)
+                    window.ZoomBackdrop(2, anchor);
+                else
+                    window.BeginZoom(new RenderTargetBitmap(new PixelSize(40, 30)), 2, anchor);
+
+                var before = window.ZoomView.Pan;
+                window.MouseWheel(pointer, new Vector(0, 1), RawInputModifiers.Shift);
+                Assert.True(window.ZoomView.Pan.X > before.X);
+                Assert.Equal(before.Y, window.ZoomView.Pan.Y);
+                before = window.ZoomView.Pan;
+                window.MouseWheel(pointer, new Vector(0, 1), RawInputModifiers.Alt);
+                Assert.Equal(before.X, window.ZoomView.Pan.X);
+                Assert.True(window.ZoomView.Pan.Y > before.Y);
+                before = window.ZoomView.Pan;
+                window.MouseWheel(pointer, new Vector(1, 0), RawInputModifiers.None);
+                Assert.True(window.ZoomView.Pan.X > before.X);
+                Assert.Equal(before.Y, window.ZoomView.Pan.Y);
+
+                window.SetPanning(true);
+                before = window.ZoomView.Pan;
+                Assert.True(window.BeginPanDrag(pointer));
+                window.MovePanDrag(pointer + new Vector(10, 10));
+                Assert.True(window.ZoomView.Pan.X > before.X);
+                Assert.True(window.ZoomView.Pan.Y > before.Y);
+                window.SetPanning(false);
+                Assert.False(window.BeginPanDrag(pointer));
             }
             finally
             {

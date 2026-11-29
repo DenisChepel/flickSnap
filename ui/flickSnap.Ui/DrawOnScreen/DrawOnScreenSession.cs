@@ -105,28 +105,25 @@ namespace FlickSnap.UI.DrawOnScreen
         public static void Show() => Start(frozen: false);
 
         /// <summary>The global shortcut opens or closes a live drawing session.</summary>
-        public static void Toggle() => Start(frozen: false, closeLiveSession: true);
+        public static void Toggle() => Start(frozen: false, closeMatchingSession: true);
 
         /// <summary>
-        /// The Draw on Instant Screenshot action: starts a session drawn over a picture of the
-        /// mouse's monitor taken right now, so whatever was on screen holds still to be drawn on. A session
-        /// already up, frozen or not, is brought back to the front as by <see cref="Show"/>: its
-        /// ink is never thrown away for a new one.
+        /// The Draw on Instant Screenshot shortcut opens or closes a frozen drawing session.
         /// </summary>
-        public static void ToggleOnScreenshot() => Start(frozen: true);
+        public static void ToggleOnScreenshot() => Start(frozen: true, closeMatchingSession: true);
 
-        private static void Start(bool frozen, bool closeLiveSession = false)
+        private static void Start(bool frozen, bool closeMatchingSession = false)
         {
             Dispatcher.UIThread.VerifyAccess();
 
             var active = ActiveInstance;
-            if (closeLiveSession && active is { _frozen: false })
+            if (closeMatchingSession && active != null && active._frozen == frozen)
             {
                 active.Close();
                 return;
             }
 
-            // Only closing a live session is allowed while capture owns the overlay.
+            // Closing a session is allowed while capture owns the overlay.
             if (ScreenCapturePage.IsCaptureOverlayOpen)
                 return;
 
@@ -243,8 +240,11 @@ namespace FlickSnap.UI.DrawOnScreen
                     // opened zoomed in on the mouse (the screen's middle if it could not be read)
                     if (_frozen && _drawSettings is { } settings)
                     {
+                        State = State.WithInitialZoom(settings.ScreenshotZoom / 100.0);
+                        if (State.Zoomed)
+                            _zoomed = overlay;
                         var bounds = screens[i].Bounds;
-                        overlay.Window.ZoomBackdropAt(settings.ScreenshotZoom / 100.0,
+                        overlay.Window.ZoomBackdropAt(State.ZoomScale,
                             hasCursor ? cursor : new PixelPoint(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2));
                     }
                 }
@@ -627,8 +627,7 @@ namespace FlickSnap.UI.DrawOnScreen
                 return;
 
             var overlay = _overlays.FirstOrDefault(o => o.Window.Screen.Bounds.Contains(screenPoint));
-            if (overlay?.Window.ZoomFromEyedropper(delta, screenPoint) == true && State.Frozen)
-                _toolbar?.ActiveEyedropper?.RefreshSample();
+            overlay?.Window.ZoomFromEyedropper(delta, screenPoint);
         }
 
         private void OnZoomWheel(Overlay overlay, double delta, Point anchor)
@@ -650,7 +649,7 @@ namespace FlickSnap.UI.DrawOnScreen
 
             if (!State.Zoomed)
             {
-                if (!ScreenPixels.IsAvailable)
+                if (!_frozen && !ScreenPixels.IsAvailable)
                 {
                     if (ScreenPixels.IsSupported)
                         _ = ScreenCapturePage.EnsureScreenRecordingPermissionAsync();
@@ -662,10 +661,13 @@ namespace FlickSnap.UI.DrawOnScreen
                     overlay.Canvas.CancelCurrentOperation();
 
                 _zoomed = overlay;
-                _pendingZoomAnchor = anchor;
-                Apply(next);
-                _ = CaptureZoomBackdropAsync(overlay);
-                return;
+                if (!_frozen)
+                {
+                    _pendingZoomAnchor = anchor;
+                    Apply(next);
+                    _ = CaptureZoomBackdropAsync(overlay);
+                    return;
+                }
             }
 
             if (_pendingZoomAnchor.HasValue)
@@ -730,7 +732,13 @@ namespace FlickSnap.UI.DrawOnScreen
 
             var overlay = _zoomed;
             _zoomed = null;
-            overlay?.Window.EndZoom();
+            if (_frozen && overlay != null)
+            {
+                overlay.Window.SetPanning(false);
+                overlay.Window.ZoomBackdrop(1, default);
+            }
+            else
+                overlay?.Window.EndZoom();
         }
 
         /// <summary>Leaves the session's windows out of screen capture for the zoom's grab, and puts
@@ -1251,8 +1259,7 @@ namespace FlickSnap.UI.DrawOnScreen
                 Canvas.TextEditingChanged += OnTextEditingChanged;
                 Window.HotkeyDown += OnHotkeyDown;
                 Window.HotkeyUp += OnHotkeyUp;
-                if (!_session._frozen)
-                    Window.ZoomWheel += OnZoomWheel;
+                Window.ZoomWheel += OnZoomWheel;
                 Window.PropertyChanged += OnWindowPropertyChanged;
                 Window.Closed += OnClosed;
                 Window.Opened += OnOpened;

@@ -286,12 +286,6 @@
                     <Setter Property="Orientation" Value="Horizontal" />
                 </Style>
 
-                <!--  A starred session's star is gold — the same mark the Recent page's rows carry,
-                      so the state reads identically wherever it is shown. Unstarred keeps the
-                      strip's white and the outline glyph (both set in SyncStarButton).  -->
-                <Style Selector="controls|ToolButton.starOn">
-                    <Setter Property="Foreground" Value="{DynamicResource FlickSnapStarBrush}" />
-                </Style>
 
                 <!--  A bare Border carries no focus adorner, so the swatches paint their own
                       keyboard ring: the white inner edge takes the same brush the theme's focus
@@ -385,25 +379,6 @@
                 </controls:ToolButton.Flyout>
             </controls:ToolButton>
 
-            <!--  Rename this session (renamePopup) — first in the docked group so it lands
-                  leftmost in the right-hand cluster, beside the star. The tooltip names the
-                  session, so it is pushed from code (SyncRenameButton) like the star's.  -->
-            <controls:ToolButton
-                x:Name="btnRename"
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                Click="rename_Click"
-                IconPath="{StaticResource IconRenameSession}" />
-
-            <!--  Star/unstar this session — the same toggle as the Recent page's row star. Glyph,
-                  tint and tooltip are pushed from code (SyncStarButton) rather than bound: this
-                  window is its own DataContext and does not raise PropertyChanged.  -->
-            <controls:ToolButton
-                x:Name="btnStar"
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                Click="star_Click" />
-
             <controls:ToolButton
                 x:Name="btnUpload"
                 Classes="wide"
@@ -442,14 +417,6 @@
                 IconPath="{StaticResource IconLayers}"
                 IsChecked="{Binding SidebarVisible, Mode=TwoWay}"
                 ToolTip.Tip="Layers panel" />
-
-            <controls:ToolButton
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                CanToggle="True"
-                IconPath="{StaticResource IconPinned}"
-                IsChecked="{Binding Topmost, Mode=TwoWay}"
-                ToolTip.Tip="Always on top" />
 
         </controls:DockAndWrapPanel>
 
@@ -823,9 +790,6 @@
               and reset buttons all live in there; this window supplies the tools and acts on what
               the user does to them (see InitCustomizePopup).  -->
         <controls:CustomizeToolbarPopup x:Name="customizePopup" />
-
-        <!--  The shared rename flyout (Controls/RenameSessionPopup), opened from btnRename.  -->
-        <controls:RenameSessionPopup x:Name="renamePopup" />
 
     </Grid>
 </local:SystemThemedWindow>

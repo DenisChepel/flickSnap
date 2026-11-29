@@ -283,4 +283,7 @@
     <value>Upload File…</value>
     <comment>Tray menu item: opens a file picker, then uploads the chosen files. Keep the trailing ellipsis (…), it means "this opens a dialog".</comment>
   </data>
+  <data name="Video_RenderWouldReplaceSource" xml:space="preserve">
+    <value>Choose a different name or folder. This file is used by the video project.</value>
+  </data>
 </root>

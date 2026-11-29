@@ -36,7 +36,7 @@ namespace FlickSnap.Config
     /// A render preset the user saved from the "Render video" dialog ("Save current settings as
     /// new preset"): quality, size and frame-rate caps and encoder, and the after-render actions ticked with them —
     /// "Delete session" included, so a preset made with it closes the editor and deletes the
-    /// session on every successful one-click render.
+    /// session on every successful render using the preset.
     /// </summary>
     public class RenderUserPreset
     {

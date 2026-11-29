@@ -43,15 +43,14 @@ namespace FlickSnap.UI.DrawOnScreen
         public static bool IsDrawingTool(ToolType tool) =>
             tool is not (ToolType.Pointer or ToolType.Eraser or ToolType.Laser) && DrawPalette.Tools.Contains(tool);
 
-        /// <summary>Whether the live monitor under the mouse is magnified along with its ink.
-        /// Frozen sessions zoom separately with the wheel.</summary>
+        /// <summary>Whether the picture is magnified along with its ink.</summary>
         public bool Zoomed => ZoomSteps > 0;
 
         public double ZoomScale => Math.Pow(MaxLiveZoom, ZoomSteps / MaxZoomSteps);
 
         internal const double MaxLiveZoom = 16;
-        // Fit both endpoints to the wheel's step grid, with about 10% magnification per notch.
-        private const double MaxZoomSteps = 29;
+        // Reach the limit twice as fast on the logarithmic scale, about 21% per wheel notch.
+        private const double MaxZoomSteps = 14.5;
         private double ZoomSteps { get; init; }
 
         /// <summary>Whether the hand is in hand: on a zoomed screen, no drawing tool is active and the
@@ -67,7 +66,7 @@ namespace FlickSnap.UI.DrawOnScreen
         /// <summary>Applies one wheel movement, including fractional trackpad deltas.</summary>
         public DrawOnScreenState ZoomBy(double wheelDelta, bool showGridByDefault = false)
         {
-            if (Frozen || !double.IsFinite(wheelDelta) || wheelDelta == 0)
+            if (!double.IsFinite(wheelDelta) || wheelDelta == 0)
                 return this;
 
             var steps = Math.Clamp(ZoomSteps + wheelDelta, 0, MaxZoomSteps);
@@ -82,7 +81,10 @@ namespace FlickSnap.UI.DrawOnScreen
 
         public DrawOnScreenState ResetZoom() => Zoomed ? this with { ZoomSteps = 0, Hand = false } : this;
 
-        /// <summary>Shows the hand while Space is held during live zoom.</summary>
+        internal DrawOnScreenState WithInitialZoom(double scale) =>
+            this with { ZoomSteps = MaxZoomSteps * Math.Log(Math.Clamp(scale, 1, MaxLiveZoom), MaxLiveZoom) };
+
+        /// <summary>Shows the hand while Space is held during zoom.</summary>
         public DrawOnScreenState HoldHand(bool held) =>
             Zoomed && held != Hand ? this with { Hand = held } : this;
 

@@ -393,26 +393,31 @@ namespace FlickSnap.UI.VideoEditor
         {
             var current = ResolveTypedPath(out _);
             var directory = RenderOutputPath.DirectoryOf(current) ?? _defaultDirectory;
+            var container = SelectedContainer();
+            var path = await PickOutputPathAsync(StorageProvider, current, directory, container);
+            if (!String.IsNullOrEmpty(path))
+                PathBox.Text = RenderOutputPath.WithExtension(path, RenderOutputPath.ContainerOf(path) ?? container);
+        }
 
+        internal static async Task<string> PickOutputPathAsync(IStorageProvider storage, string suggestedPath,
+            string directory, VideoContainer container)
+        {
             var options = new FilePickerSaveOptions
             {
                 Title = "Render video",
-                SuggestedFileName = String.IsNullOrEmpty(current) ? null : Path.GetFileName(current),
-                DefaultExtension = SelectedContainer().ToExtension().TrimStart('.'),
+                SuggestedFileName = Path.GetFileName(suggestedPath),
+                DefaultExtension = container.ToExtension().TrimStart('.'),
                 ShowOverwritePrompt = true,
-                // the checked container first, so it is the one the picker opens on
-                FileTypeChoices = SelectedContainer() == VideoContainer.Mkv
+                FileTypeChoices = container == VideoContainer.Mkv
                     ? new[] { MkvFileType, Mp4FileType }
                     : new[] { Mp4FileType, MkvFileType },
             };
 
             if (!String.IsNullOrEmpty(directory) && Directory.Exists(directory))
-                options.SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(directory);
+                options.SuggestedStartLocation = await storage.TryGetFolderFromPathAsync(directory);
 
-            var picked = await StorageProvider.SaveFilePickerAsync(options);
-            var path = picked?.TryGetLocalPath();
-            if (!String.IsNullOrEmpty(path))
-                PathBox.Text = RenderOutputPath.WithExtension(path, RenderOutputPath.ContainerOf(path) ?? SelectedContainer());
+            var picked = await storage.SaveFilePickerAsync(options);
+            return picked?.TryGetLocalPath();
         }
 
         /// <summary>Validates the typed path, asks about an overwrite, and closes with the request
@@ -488,9 +493,7 @@ namespace FlickSnap.UI.VideoEditor
             }
 
             // the picker asks this itself (ShowOverwritePrompt), a typed name does not.
-            if (File.Exists(path) && !await NiceDialog.ShowYesNoPromptAsync(this, NiceDialogIcon.Warning,
-                    Path.GetFileName(path) + " already exists in this folder. Replace it?",
-                    "Replace the existing file?"))
+            if (File.Exists(path) && !await ConfirmOverwriteAsync(this, path))
                 return;
 
             _result = new RenderRequest
@@ -511,6 +514,11 @@ namespace FlickSnap.UI.VideoEditor
 
             Close(_result);
         }
+
+        internal static Task<bool> ConfirmOverwriteAsync(Window owner, string path) =>
+            NiceDialog.ShowYesNoPromptAsync(owner, NiceDialogIcon.Warning,
+                Path.GetFileName(path) + " already exists in this folder. Replace it?",
+                "Replace the existing file?");
 
         /// <summary>What the "Save to" box currently names, with the same rules the Render button
         /// applies (<see cref="RenderOutputPath"/>).</summary>

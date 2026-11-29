@@ -53,7 +53,7 @@ namespace FlickSnap.Config
         [Category("Instant screenshot")]
         [VisibleWhen(nameof(Mode), DrawOnScreenMode.On)]
         [DisplayName("Initial zoom")]
-        [Description("How far Draw on Instant Screenshot zooms into the picture when it opens, centered on the mouse, in percent. Scroll the mouse wheel to zoom in or out.")]
+        [Description("How far Draw on Instant Screenshot zooms into the picture when it opens, centered on the mouse, in percent. Hold Ctrl and scroll over the drawing area to zoom.")]
         [Range(MinScreenshotZoom, MaxScreenshotZoom)]
         [SpinnerStep(ScreenshotZoomStep)]
         public int ScreenshotZoom

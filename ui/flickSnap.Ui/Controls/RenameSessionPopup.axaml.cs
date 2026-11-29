@@ -7,9 +7,7 @@ using Avalonia.Threading;
 namespace FlickSnap.UI.Controls
 {
     /// <summary>
-    /// The flyout that renames a session — what the Recent page lists it as and what both editors
-    /// show in their top bar. Shared by the image editor, the video editor and the Recent page's
-    /// rows: put one in the tree and call <see cref="Open"/> from the rename button's Click.
+    /// Edits the session name displayed in Recent.
     ///
     /// Save writes <see cref="SessionInfo.Name"/> straight onto the session, which persists it and
     /// raises PropertyChanged, so every window showing the session follows without being told.

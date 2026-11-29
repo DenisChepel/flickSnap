@@ -389,11 +389,6 @@
                 <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
             </Style>
 
-            <!--  Render sits a little further off than one button does from the next.  -->
-            <Style Selector="Grid.modern controls|DockAndWrapPanel#TopBar &gt; controls|ToolButton.gapAfter">
-                <Setter Property="Margin" Value="1,0,7,0" />
-            </Style>
-
             <!--  The transport and the timeline keep their dark slabs and their 30px/20px
                   footprints for now; rounding their buttons is what carries the modern chrome
                   through the bottom half of the window. Two radii, not one: 6 on the 30px
@@ -442,9 +437,6 @@
             <Style Selector="Grid.compact Border#sidebarHeader TextBlock">
                 <Setter Property="Foreground" Value="White" />
             </Style>
-            <Style Selector="Grid.compact controls|DockAndWrapPanel#TopBar &gt; controls|ToolButton.gapAfter">
-                <Setter Property="Margin" Value="0,0,6,0" />
-            </Style>
             <Style Selector="Grid.compact controls|ThemedDropDown#ddAspectRatio">
                 <Setter Property="MinWidth" Value="76" />
             </Style>
@@ -474,12 +466,6 @@
                     <Setter Property="Orientation" Value="Horizontal" />
                 </Style>
 
-                <!--  A starred session's star is gold — the same mark the Recent page's rows carry,
-                      so the state reads identically wherever it is shown. Unstarred keeps the
-                      strip's white and the outline glyph (both set in SyncStarButton).  -->
-                <Style Selector="controls|ToolButton.starOn">
-                    <Setter Property="Foreground" Value="{DynamicResource FlickSnapStarBrush}" />
-                </Style>
             </controls:DockAndWrapPanel.Styles>
 
             <!--  Clears the macOS traffic lights, which float over this bar once the client
@@ -533,25 +519,6 @@
                     ToolTip.Tip="Scale the preview to fill the window; off caps it at 100%" />
             </StackPanel>
 
-            <!--  Rename this session (renamePopup) — first in the docked group so it lands
-                  leftmost in the right-hand cluster, beside the star. The tooltip names the
-                  session, so it is pushed from code (SyncSessionName) like the star's.  -->
-            <controls:ToolButton
-                x:Name="btnRename"
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                Click="rename_Click"
-                IconPath="{StaticResource IconRenameSession}" />
-
-            <!--  Star/unstar this session — the same toggle as the Recent page's row star. Glyph,
-                  tint and tooltip are pushed from code (SyncStarButton) rather than bound: this
-                  window is its own DataContext and does not raise PropertyChanged.  -->
-            <controls:ToolButton
-                x:Name="btnStar"
-                Classes="wide"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                Click="star_Click" />
-
             <controls:ToolButton
                 x:Name="btnInspector"
                 Classes="wide"
@@ -560,14 +527,6 @@
                 IconPath="{StaticResource IconProperties}"
                 IsChecked="{Binding SidebarVisible, Mode=TwoWay}"
                 ToolTip.Tip="Properties panel" />
-
-            <controls:ToolButton
-                Classes="wide gapAfter"
-                controls:DockAndWrapPanel.DockToEnd="True"
-                CanToggle="True"
-                IconPath="{StaticResource IconPinned}"
-                IsChecked="{Binding Topmost, Mode=TwoWay}"
-                ToolTip.Tip="Always on top" />
 
             <controls:ToolButton
                 x:Name="btnRender"
@@ -1194,10 +1153,7 @@
               tools carry no saved settings of their own.  -->
         <controls:CustomizeToolbarPopup x:Name="customizePopup" ShowEditDefaults="False" />
 
-        <!--  The shared rename flyout (Controls/RenameSessionPopup), opened from btnRename.  -->
-        <controls:RenameSessionPopup x:Name="renamePopup" />
-
-        <!--  The Render button's presets. Same chrome as the image editor's two popups (commit
+        <!--  The Render button's presets. Same chrome as the image editor's popups (commit
               a4b42d07): the 10px margin is room for the shadow and the offsets cancel it, so the
               visible edge lines up with the button's right edge and sits 2px under it. Colours are
               theme tokens rather than the editor chrome's fixed darks — this is a menu hanging off

@@ -24,7 +24,6 @@ namespace FlickSnap
     public sealed record SessionOpenEditor
     {
         public Guid? VirtualDesktopId { get; set; }
-        public bool IsTopMost { get; set; }
         public bool IsMinimized { get; set; }
         public bool IsMaximized { get; set; }
         public ScreenRect RestorePosition { get; set; }
@@ -250,9 +249,7 @@ namespace FlickSnap
             set => Set(value);
         }
 
-        /// <summary>What the Recent page lists the entry as and the editors' top bars show. Set
-        /// from the kind of capture when the session is made; the user can rename it from the
-        /// rename flyout (Controls/RenameSessionPopup) on either editor or the Recent row.</summary>
+        /// <summary>The entry name shown in Recent and in the editors.</summary>
         public string Name
         {
             get => Get<string>();
@@ -263,7 +260,7 @@ namespace FlickSnap
             }
         }
 
-        /// <summary>The rename button's tooltip, on both editors and the Recent row.</summary>
+        /// <summary>The rename button's tooltip, in Recent.</summary>
         [JsonIgnore]
         public string RenameTooltip => $"Rename \"{Name}\"";
 

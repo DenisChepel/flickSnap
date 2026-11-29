@@ -68,7 +68,7 @@
               The editors' modern strip, item for item: the same panel and chrome classes, the same
               32px lane with 5px either side, the same groups 6px apart, the same tool buttons
               (Assets/EditorChromeStyles.axaml). Everything packs to the left after the tab's name,
-              where the editors show their session's; only the pin docks to the far end.  -->
+              where the editors show their session's.  -->
         <controls:DockAndWrapPanel x:Name="topBar"
                                    Grid.ColumnSpan="2"
                                    Background="Transparent"
@@ -169,14 +169,6 @@
                                  controls:DockAndWrapPanel.DockToEnd="True"
                                  AutomationProperties.Name="Pick from screen"
                                  IconPath="{StaticResource IconEyedropper}" />
-
-            <!--  The editors' pin, declared as they declare it: a toggle on the window's own Topmost.  -->
-            <controls:ToolButton Classes="wide"
-                                 controls:DockAndWrapPanel.DockToEnd="True"
-                                 CanToggle="True"
-                                 IconPath="{StaticResource IconPinned}"
-                                 IsChecked="{Binding $parent[Window].Topmost, Mode=TwoWay}"
-                                 ToolTip.Tip="Always on top" />
         </controls:DockAndWrapPanel>
 
         <!--  ===== Rail =====  -->

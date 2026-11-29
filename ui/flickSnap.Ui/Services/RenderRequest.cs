@@ -37,8 +37,8 @@ namespace FlickSnap.UI.Services
         public VideoContainer Container { get; init; }
 
         /// <summary>Where to write the video, or null to let the render manager derive the default
-        /// from the recording settings (output folder + filename pattern). Only the dialog sets
-        /// this: a preset render never asks the user where the file goes.</summary>
+        /// from the recording settings (output folder + filename pattern). Editor exports supply
+        /// the path chosen in the save picker or render options dialog.</summary>
         public string OutputPath { get; init; }
 
         /// <summary>Put the finished file on the clipboard as a file-drop list.</summary>

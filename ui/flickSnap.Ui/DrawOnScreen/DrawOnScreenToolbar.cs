@@ -31,9 +31,7 @@ namespace FlickSnap.UI.DrawOnScreen
     /// out of screen captures: the ink must stay in the picture, the toolbar must not.
     /// </para>
     /// <para>
-    /// Over a frozen screen (<see cref="DrawOnScreenState.Frozen"/>, fixed for the session's life and
-    /// known before the strip is built) the hide and zoom tiles are left out, and
-    /// their divider is omitted.
+    /// Over a frozen screen (<see cref="DrawOnScreenState.Frozen"/>) the hide tile is omitted.
     /// </para>
     /// </summary>
     public sealed class DrawOnScreenToolbar : FloatingTrayWindow
@@ -142,10 +140,9 @@ namespace FlickSnap.UI.DrawOnScreen
             {
                 Hint(_hide, DrawHotkeys.Hide);
                 primary.Children.Add(_hide);
-                primary.Children.Add(_zoomIndicator);
-
-                primary.Children.Add(new TrayDivider());
             }
+            primary.Children.Add(_zoomIndicator);
+            primary.Children.Add(new TrayDivider());
 
             foreach (var tool in DrawPalette.Tools)
             {
@@ -226,11 +223,8 @@ namespace FlickSnap.UI.DrawOnScreen
             _close.Look = TrayButtonLook.Danger;
             _close.Click += (s, e) => _controller.Close();
 
-            if (!frozen)
-            {
-                TrayZonePanel.SetZone(_zoomPercent, TrayZone.End);
-                secondary.Children.Add(_zoomPercent);
-            }
+            TrayZonePanel.SetZone(_zoomPercent, TrayZone.End);
+            secondary.Children.Add(_zoomPercent);
 
             foreach (var way in new[] { _undo, _clear, _close })
             {

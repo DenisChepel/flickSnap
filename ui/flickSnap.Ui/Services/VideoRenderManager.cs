@@ -353,9 +353,8 @@ namespace FlickSnap.UI.Services
             if (existing?.ActiveRender != null)
                 return existing;
 
-            // the dialog's "Save to" box wins when there was one; otherwise the settings-derived
-            // default, which is what every render used before the dialog existed. Resolved before
-            // the old entry goes, so the free name it picks is one no file on disk holds.
+            // Editor exports carry the chosen path. Automatic renders derive a free name before
+            // removing the previous Recents entry.
             var outputPath = String.IsNullOrEmpty(request.OutputPath) ? GetOutputPath(source, request.Container) : request.OutputPath;
 
             // …a finished one is replaced: its Recents row always, but the file it wrote only when
@@ -418,8 +417,7 @@ namespace FlickSnap.UI.Services
             Directory.CreateDirectory(dir); // CreateSessionInDirectory expects the directory to exist
 
             var session = SessionManager.Current.CreateSessionInDirectory(dir);
-            // only the starting name, to tell the entry apart from the project it was rendered from:
-            // it can be renamed like any other, and nothing looks an entry up by it.
+            // Distinguish the rendered entry from the project it came from.
             session.Name = RenderedNamePrefix + source.Name;
             session.CreatedUtc = DateTime.UtcNow;
             session.ContentKind = "video";

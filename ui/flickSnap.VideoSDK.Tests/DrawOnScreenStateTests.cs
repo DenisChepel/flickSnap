@@ -203,29 +203,29 @@ namespace FlickSnap.VideoSDK.Tests
             var live = DrawOnScreenState.Initial.PickTool(ToolType.Arrow);
             var zoomed = live.ZoomBy(1);
             Assert.True(zoomed.Zoomed);
-            Assert.Equal(1.10, zoomed.ZoomScale, precision: 2);
-            Assert.Equal(1.21, zoomed.ZoomBy(1).ZoomScale, precision: 2);
+            Assert.Equal(1.21, zoomed.ZoomScale, precision: 2);
+            Assert.Equal(1.47, zoomed.ZoomBy(1).ZoomScale, precision: 2);
             Assert.True(zoomed.IsToolLit(ToolType.Arrow));
             Assert.Equal(live, zoomed.ZoomBy(-1));
             Assert.Same(live, live.ZoomBy(-1));
-            Assert.InRange(live.ZoomBy(0.5).ZoomScale, 1.01, 1.09);
+            Assert.Equal(1.10, live.ZoomBy(0.5).ZoomScale, precision: 2);
             Assert.Equal(DrawOnScreenState.MaxLiveZoom, live.ZoomBy(1000).ZoomScale);
         }
 
         [Fact]
-        public void Zooming_out_from_the_limit_skips_the_near_one_hundred_percent_step()
+        public void Zooming_out_from_the_limit_returns_to_one_hundred_percent()
         {
             var live = DrawOnScreenState.Initial;
             var zoom = live.ZoomBy(1000);
             var previousScale = zoom.ZoomScale;
-            for (var i = 0; i < 28; i++)
+            for (var i = 0; i < 14; i++)
             {
                 zoom = zoom.ZoomBy(-1);
                 Assert.True(zoom.ZoomScale < previousScale);
                 previousScale = zoom.ZoomScale;
             }
 
-            Assert.Equal(live.ZoomBy(1).ZoomScale, zoom.ZoomScale);
+            Assert.Equal(live.ZoomBy(0.5).ZoomScale, zoom.ZoomScale);
             Assert.Equal(live, zoom.ZoomBy(-1));
             Assert.Equal(live, live.ZoomBy(0.75).ZoomBy(-0.65));
         }
@@ -275,10 +275,22 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
-        public void Frozen_ignores_live_wheel_zoom()
+        public void Frozen_uses_the_same_wheel_and_hand_as_live_zoom()
         {
             var frozen = DrawOnScreenState.Initial.Freeze();
-            Assert.Same(frozen, frozen.ZoomBy(1));
+            var zoomed = frozen.ZoomBy(1).HoldHand(true);
+            Assert.Equal(DrawOnScreenState.Initial.ZoomBy(1).ZoomScale, zoomed.ZoomScale);
+            Assert.True(zoomed.Hand);
+            Assert.Equal(frozen, zoomed.ZoomBy(-1));
+        }
+
+        [Fact]
+        public void Frozen_initial_zoom_keeps_its_scale_and_uses_the_shared_limit()
+        {
+            var frozen = DrawOnScreenState.Initial.Freeze().WithInitialZoom(2.4);
+            Assert.Equal(2.4, frozen.ZoomScale, precision: 10);
+            Assert.Equal(frozen.ZoomScale, frozen.ZoomBy(1).ZoomBy(-1).ZoomScale, precision: 10);
+            Assert.Equal(DrawOnScreenState.MaxLiveZoom, frozen.ZoomBy(1000).ZoomScale);
         }
     }
 }

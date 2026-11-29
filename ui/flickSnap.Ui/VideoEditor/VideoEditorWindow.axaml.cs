@@ -123,6 +123,7 @@ namespace FlickSnap.UI.VideoEditor
         private VideoRender _trackedRender;
         private JobRunner _devRunner;
         private bool _devRenderRunning;
+        private bool _choosingRenderOutput;
 
         // the Render flyout's rows in display order — the list the arrow keys walk. Built once in
         // InitRenderPopup; the rows themselves live in the XAML.
@@ -443,16 +444,9 @@ namespace FlickSnap.UI.VideoEditor
 
             _fallbackSessionName = !String.IsNullOrEmpty(videoPath) ? Path.GetFileName(videoPath) : BlankProjectName;
 
-            // the star and rename act on a Recents entry, so they only exist when there is one: a
-            // dev-mode window opened straight onto a file (--video-edit) has no session to star.
             if (_session != null)
                 _session.PropertyChanged += Session_PropertyChanged;
-            else
-                btnStar.IsVisible = btnRename.IsVisible = false;
-
-            SyncStarButton();
             SyncSessionName();
-            renamePopup.FallbackFocus = preview;
 
             RestoreWindowBounds();
 
@@ -2142,6 +2136,9 @@ namespace FlickSnap.UI.VideoEditor
 
         private async void RenderClicked()
         {
+            if (_choosingRenderOutput)
+                return;
+
             // while a render is in flight the button doubles as its cancel
             if (_trackedRender != null)
             {
@@ -2405,7 +2402,7 @@ namespace FlickSnap.UI.VideoEditor
             _renderRows.Add(btnRenderMore);
         }
 
-        /// <summary>A user preset's row was activated: the same one-click render as a built-in.</summary>
+        /// <summary>Selects the user preset and asks where to save the video.</summary>
         private void UserPresetPicked(RenderUserPreset preset)
         {
             renderPopup.IsOpen = false;
@@ -2507,8 +2504,7 @@ namespace FlickSnap.UI.VideoEditor
             _renderRows[next].Focus(NavigationMethod.Tab);
         }
 
-        /// <summary>A preset row was activated: remember it as the flyout's default and render with
-        /// it straight away — the whole point of the flyout is that a preset is one click.</summary>
+        /// <summary>Selects the built-in preset and asks where to save the video.</summary>
         private void RenderPresetPicked(RenderPreset preset)
         {
             renderPopup.IsOpen = false;
@@ -2578,10 +2574,7 @@ namespace FlickSnap.UI.VideoEditor
             await StartRenderAsync(request);
         }
 
-        /// <summary>The path the dialog's "Save to" box opens on: what a preset render would have
-        /// written to — the recording settings' output folder and filename pattern, or, in the dev
-        /// harnesses, beside the file being edited, or in the session directory when a project has
-        /// no file.</summary>
+        /// <summary>Suggests a name and folder from the recording settings or beside the source.</summary>
         private string DefaultRenderOutputPath(VideoContainer container) =>
             IsRecentsSession
                 ? VideoRenderManager.GetOutputPath(_session, container)
@@ -2591,8 +2584,59 @@ namespace FlickSnap.UI.VideoEditor
         /// is on a Recents session, in-process when it is not (the dev harnesses).</summary>
         private async Task StartRenderAsync(RenderRequest request)
         {
-            if (_editor == null)
+            if (_editor == null || _closing || _choosingRenderOutput || _devRenderRunning)
                 return;
+
+            if (String.IsNullOrEmpty(request.OutputPath))
+            {
+                _choosingRenderOutput = true;
+                try
+                {
+                    var suggested = DefaultRenderOutputPath(request.Container);
+                    var picked = await RenderOptionsDialog.PickOutputPathAsync(
+                        StorageProvider, suggested, RenderOutputPath.DirectoryOf(suggested), request.Container);
+                    if (String.IsNullOrEmpty(picked) || _closing)
+                        return;
+
+                    var container = RenderOutputPath.ContainerOf(picked) ?? request.Container;
+                    var output = RenderOutputPath.Resolve(picked, null, container, out var problem);
+                    if (output == null)
+                    {
+                        await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning, problem, "Can't save the video there");
+                        return;
+                    }
+                    // The picker confirmed the selected path. Adding an extension can change the target.
+                    if (output != picked && File.Exists(output) &&
+                        !await RenderOptionsDialog.ConfirmOverwriteAsync(this, output))
+                        return;
+
+                    request = request with { OutputPath = output, Container = container };
+                }
+                catch (Exception ex)
+                {
+                    SentryConfig.CaptureHandled(ex, "videoeditor.choose-output");
+                    if (!_closing)
+                        await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Error, ex.Message, "Can't save the video there");
+                    return;
+                }
+                finally
+                {
+                    _choosingRenderOutput = false;
+                }
+            }
+
+            if (_closing)
+                return;
+
+            // Rendering can overwrite the destination. Keep source files out of that path.
+            if (File.Exists(request.OutputPath) &&
+                _editor.Project.Sources.Any(source => File.Exists(source.Path) &&
+                    String.Equals(Path.GetFullPath(source.Path), request.OutputPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                await NiceDialog.ShowNoticeAsync(this, NiceDialogIcon.Warning,
+                    FlickSnap.Localization.Loc.T("Video_RenderWouldReplaceSource"), "Can't save the video there");
+                return;
+            }
 
             if (!IsRecentsSession)
             {
@@ -2702,9 +2746,7 @@ namespace FlickSnap.UI.VideoEditor
         private async Task RunDevRenderAsync(RenderRequest request)
         {
             var project = RenderFrameRate.Apply(_editor.SnapshotForPlayer(), request.MaxFps);
-            var outputPath = String.IsNullOrEmpty(request.OutputPath)
-                ? DefaultRenderOutputPath(request.Container)
-                : request.OutputPath;
+            var outputPath = request.OutputPath;
             var workDir = Path.Combine(Path.GetTempPath(), "flicksnap-video-edit-" + Guid.NewGuid().ToString("N"));
 
             try
@@ -3222,43 +3264,14 @@ namespace FlickSnap.UI.VideoEditor
 
         private void Session_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(SessionInfo.Starred))
-                SyncStarButton(); // the Recent page, or another window, can star the same session
-            else if (e.PropertyName == nameof(SessionInfo.Name))
-                SyncSessionName(); // ...and rename it
+            if (e.PropertyName == nameof(SessionInfo.Name))
+                SyncSessionName();
         }
 
-        private void rename_Click(object sender, RoutedEventArgs e) => renamePopup.Open(_session, btnRename);
-
-        /// <summary>Shows the session's name in the top bar and the window title (the video's file
-        /// name, or the blank project's, when there is no session or it has none) and in the rename
-        /// tooltip.</summary>
         private void SyncSessionName()
         {
             txtSessionName.Text = !String.IsNullOrEmpty(_session?.Name) ? _session.Name : _fallbackSessionName;
             Title = $"{txtSessionName.Text} - flickSnap";
-            ToolTip.SetTip(btnRename, _session?.RenameTooltip);
-        }
-
-        private void star_Click(object sender, RoutedEventArgs e)
-        {
-            if (_session == null)
-                return;
-
-            // the setter persists the flag and raises PropertyChanged, which brings the button back
-            // through SyncStarButton — so there is nothing to redraw here.
-            _session.Starred = !_session.Starred;
-        }
-
-        /// <summary>Draws btnStar in the session's current starred state: the filled gold glyph when
-        /// starred, the outline in the top bar's white when not, carrying the Recent page's own
-        /// wording in the tooltip so the retention promise is spelled out in both places.</summary>
-        private void SyncStarButton()
-        {
-            var starred = _session?.Starred == true;
-            btnStar.IconPath = FindIconGeometry(starred ? "IconStarFilled" : "IconStarOutline");
-            btnStar.Classes.Set("starOn", starred);
-            ToolTip.SetTip(btnStar, _session?.StarTooltip);
         }
 
         private Geometry FindIconGeometry(string key)

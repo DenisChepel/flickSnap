@@ -39,10 +39,6 @@ namespace FlickSnap.UI.DrawOnScreen
         // the ink's hide/show fade (the session drives Canvas.Opacity)
         private static readonly TimeSpan HideFade = TimeSpan.FromMilliseconds(150);
 
-        // the backdrop's maximum zoom and the factor for one wheel notch
-        private const double MaxBackdropZoom = 256;
-        private const double FrozenWheelZoomFactor = 2;
-
         // how far one wheel notch scrolls a zoomed screen (Shift: across, Alt: down), in window DIPs
         private const double WheelScrollStep = 120;
 
@@ -59,7 +55,7 @@ namespace FlickSnap.UI.DrawOnScreen
         private double _zoom = 1;
         private Point _pan;
 
-        // In zoom mode the ink follows the captured picture. Holding Space allows dragging it.
+        // A backdrop installed by live zoom is removed on return to 100%.
         private bool _zoomMode;
         private bool _panning;
         private bool _dragging;
@@ -173,7 +169,7 @@ namespace FlickSnap.UI.DrawOnScreen
         }
 
         /// <summary>
-        /// Zooms the backdrop to <paramref name="zoom"/> (clamped to 1..<see cref="MaxBackdropZoom"/>),
+        /// Zooms the backdrop to <paramref name="zoom"/> (clamped to the supported range),
         /// keeping the picture's pixel under <paramref name="screenPoint"/> (in
         /// <see cref="DesktopScreens"/> units, like <see cref="CursorPosition"/>) where it is. A no-op
         /// without a backdrop. Usable before the window is shown.
@@ -195,7 +191,7 @@ namespace FlickSnap.UI.DrawOnScreen
             if (_backdropImage == null)
                 return;
 
-            zoom = Math.Clamp(zoom, 1, _zoomMode ? DrawOnScreenState.MaxLiveZoom : MaxBackdropZoom);
+            zoom = Math.Clamp(zoom, 1, DrawOnScreenState.MaxLiveZoom);
             anchor = new Point(Math.Clamp(anchor.X, 0, 1), Math.Clamp(anchor.Y, 0, 1));
 
             // the picture's point under the anchor (as a fraction of the picture) stays under it
@@ -215,8 +211,7 @@ namespace FlickSnap.UI.DrawOnScreen
 
             // zoom mode carries the ink along: the canvas is magnified and shifted exactly as the
             // picture, so a stroke stays on what it was drawn over
-            if (_zoomMode)
-                Canvas.SetOverlayView(_zoom, new Point(_pan.X * size.Width, _pan.Y * size.Height));
+            Canvas.SetOverlayView(_zoom, new Point(_pan.X * size.Width, _pan.Y * size.Height));
         }
 
         /// <summary>The bitmap is a 96 DPI grab of the monitor's real pixels (ScreenPixels.Grab), so
@@ -298,7 +293,7 @@ namespace FlickSnap.UI.DrawOnScreen
         /// </summary>
         public void SetPanning(bool on)
         {
-            on &= _zoomMode;
+            on &= _backdropImage != null;
             if (on == _panning)
                 return;
 
@@ -405,15 +400,10 @@ namespace FlickSnap.UI.DrawOnScreen
 
         private bool ApplyWheelZoom(double delta, Point anchor)
         {
-            if (delta == 0)
-                return false;
-            if (ZoomWheel is { } scroll)
-                scroll(delta, anchor);
-            else if (_backdropImage != null && !_zoomMode)
-                ZoomBackdrop(_zoom * Math.Pow(FrozenWheelZoomFactor, delta), anchor);
-            else
+            if (delta == 0 || ZoomWheel is not { } scroll)
                 return false;
 
+            scroll(delta, anchor);
             return true;
         }
 
@@ -436,23 +426,18 @@ namespace FlickSnap.UI.DrawOnScreen
 
             e.Handled = true;
 
-            // Shift and Alt pan a live zoom. A horizontal wheel or touchpad swipe also pans.
+            // Shift and Alt pan the picture. A horizontal wheel or touchpad swipe also pans.
             var motion = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
             var across = modifiers == KeyModifiers.Shift || (modifiers == KeyModifiers.None && e.Delta.Y == 0 && e.Delta.X != 0);
             var down = modifiers == KeyModifiers.Alt;
-            if (_zoomMode && (across || down))
+            if (across || down)
             {
                 // a notch up/left shows more of the top/left: the picture moves toward the bottom/right
                 var step = motion * WheelScrollStep;
                 var delta = across ? new Point(step / size.Width, 0) : new Point(0, step / size.Height);
                 _pan = ClampPan(_zoom, _pan + delta);
                 UpdateBackdropTransform();
-                return;
             }
-
-            // The screenshot editor keeps its existing wheel gesture.
-            if (!_zoomMode)
-                ApplyWheelZoom(e.Delta.Y, anchor);
         }
 
         /// <summary>

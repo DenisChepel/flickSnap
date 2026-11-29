@@ -673,7 +673,7 @@
         </StackPanel>
     </controls:FadeEdgeScrollViewer>
 
-    <!-- the rows' rename flyout (Controls/RenameSessionPopup), shared with both editors; one for
+    <!-- the rows' rename flyout (Controls/RenameSessionPopup), one for
          the page rather than one per row, since only one can be open at a time. -->
     <controls:RenameSessionPopup x:Name="renamePopup" />
     </Panel>

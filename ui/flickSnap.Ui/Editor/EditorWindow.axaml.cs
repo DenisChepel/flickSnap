@@ -272,50 +272,20 @@ namespace FlickSnap.UI
             // it in sync as uploads start/finish. Handles a window opened onto an already-active upload.
             _session.PropertyChanged += Session_PropertyChanged;
             SyncUploadProgress();
-            SyncStarButton();
-            SyncRenameButton();
-            renamePopup.FallbackFocus = drawingCanvas;
+            SyncSessionTitle();
         }
 
         private void Session_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(SessionInfo.ActiveUpload))
                 SyncUploadProgress();
-            else if (e.PropertyName == nameof(SessionInfo.Starred))
-                SyncStarButton(); // the Recent page, or another window, can star the same session
             else if (e.PropertyName == nameof(SessionInfo.Name))
-                SyncRenameButton(); // ...and rename it
+                SyncSessionTitle();
         }
 
-        private void rename_Click(object sender, RoutedEventArgs e) => renamePopup.Open(_session, btnRename);
-
-        /// <summary>Puts the session's name in the window title (the taskbar and Alt+Tab read it)
-        /// and in the rename tooltip.</summary>
-        private void SyncRenameButton()
+        private void SyncSessionTitle()
         {
             Title = !String.IsNullOrEmpty(_session?.Name) ? $"{_session.Name} - flickSnap" : "Edit - flickSnap";
-            ToolTip.SetTip(btnRename, _session?.RenameTooltip);
-        }
-
-        private void star_Click(object sender, RoutedEventArgs e)
-        {
-            if (_session == null)
-                return;
-
-            // the setter persists the flag and raises PropertyChanged, which brings the button back
-            // through SyncStarButton — so there is nothing to redraw here.
-            _session.Starred = !_session.Starred;
-        }
-
-        /// <summary>Draws btnStar in the session's current starred state: the filled gold glyph when
-        /// starred, the outline in the strip's white when not, carrying the Recent page's own wording
-        /// in the tooltip so the retention promise is spelled out in both places.</summary>
-        private void SyncStarButton()
-        {
-            var starred = _session?.Starred == true;
-            btnStar.IconPath = FindIconGeometry(starred ? "IconStarFilled" : "IconStarOutline");
-            btnStar.Classes.Set("starOn", starred);
-            ToolTip.SetTip(btnStar, _session?.StarTooltip);
         }
 
         /// <summary>Points btnUpload's ring at the session's current ActiveUpload: subscribes to the
@@ -381,7 +351,6 @@ namespace FlickSnap.UI
         {
             if (_session != null) {
                 _session.OpenEditor = new SessionOpenEditor() {
-                    IsTopMost = Topmost,
                     IsMaximized = WindowState == WindowState.Maximized,
                     IsMinimized = WindowState == WindowState.Minimized,
                     RestorePosition = _normalBounds,
@@ -498,7 +467,6 @@ namespace FlickSnap.UI
             if (isExistingSession) {
                 // this session was not closed properly, restore it to its previous location
                 var restore = session.OpenEditor.RestorePosition;
-                wnd.Topmost = session.OpenEditor.IsTopMost;
                 wnd.ShowActivated = false;
                 wnd.WindowStartupLocation = WindowStartupLocation.Manual;
                 wnd.SetWindowRect(new PixelRect(restore.X, restore.Y, restore.Width, restore.Height));
@@ -685,10 +653,6 @@ namespace FlickSnap.UI
                 measureUnitsPopup_KeyDown(sender, e);
                 return;
             }
-
-            // likewise the rename flyout, before its posted focus has landed in its field
-            if (renamePopup.IsOpen && renamePopup.HandleKey(e))
-                return;
 
             if (e.Source is TextBox)
                 return;
