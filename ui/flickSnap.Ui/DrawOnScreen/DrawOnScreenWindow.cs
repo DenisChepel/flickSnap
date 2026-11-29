@@ -136,7 +136,7 @@ namespace FlickSnap.UI.DrawOnScreen
             SeedGeometry();
 
             WindowNativeExtensions.AddExStyles(this,
-                WindowNativeExtensions.WS_EX_LAYERED | WindowNativeExtensions.WS_EX_TOOLWINDOW | WindowNativeExtensions.WS_EX_NOACTIVATE);
+                WindowNativeExtensions.WS_EX_LAYERED | WindowNativeExtensions.WS_EX_TOOLWINDOW);
 
             // keyboard defence: no key reaches the canvas, whose own shortcuts are the image editor's.
             // Only the text tool's TextBox may see keys; every other key is the session's hotkeys'
@@ -157,7 +157,7 @@ namespace FlickSnap.UI.DrawOnScreen
         public DesktopScreen Screen { get; private set; }
 
         /// <summary>A key edge outside the text tool's edit box, while this window has the keyboard (the
-        /// text tool's edit, or on macOS any click, gives it the keyboard). Marked handled before
+        /// text tool's edit or a click gives it the keyboard). Marked handled before
         /// anything else sees it.</summary>
         public event EventHandler<KeyEventArgs> HotkeyDown, HotkeyUp;
 

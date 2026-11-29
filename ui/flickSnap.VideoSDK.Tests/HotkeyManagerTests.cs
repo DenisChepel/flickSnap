@@ -266,16 +266,21 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Capture_can_omit_its_cursor_when_the_desktop_already_contains_the_loupe(bool includeCursor)
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void Capture_cursor_respects_the_setting_and_the_loupe_override(bool screenshotWithCursor, bool includeCursor)
         {
             var root = new SettingsRoot();
             root.General.UseSystemAccentColor = false;
+            root.Capture.ScreenshotWithCursor = screenshotWithCursor;
 
             var args = CaptureArguments.Build(@"C:\sessions", root, CaptureMode.Region, includeCursor: includeCursor);
+            var standbyArgs = CaptureArguments.BuildStandby(@"C:\sessions", root);
 
-            Assert.Equal(!includeCursor, args.Contains("--no-cursor"));
+            Assert.Equal(!screenshotWithCursor || !includeCursor, args.Contains("--no-cursor"));
+            Assert.Equal(!screenshotWithCursor, standbyArgs.Contains("--no-cursor"));
         }
 
         [Fact]

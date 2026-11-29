@@ -981,9 +981,8 @@ namespace FlickSnap.UI.DrawOnScreen
         }
 
         /// <summary>
-        /// The text tool needs the keyboard, and a WS_EX_NOACTIVATE window never gets it from a click.
-        /// Activate() is an explicit request (NOACTIVATE blocks only click activation), so the window
-        /// is made foreground for the edit and the keyboard handed back to the toolbar afterwards, so
+        /// The text tool makes its canvas foreground for the edit and hands the keyboard back to
+        /// the toolbar afterwards, so
         /// the hotkeys carry on — if the edit's end still finds this window focused (the keyboard may
         /// have gone elsewhere meanwhile, which is what ended the edit; <see cref="OnFocusSettled"/>
         /// releases held keys in that case).
@@ -1086,7 +1085,8 @@ namespace FlickSnap.UI.DrawOnScreen
         }
 
         /// <summary>
-        /// Release held keys whose key-ups may have gone elsewhere.
+        /// Release held keys whose key-ups may have gone elsewhere and recover keyboard focus
+        /// for a visible drawing session on Windows.
         /// </summary>
         private void OnFocusSettled()
         {
@@ -1099,13 +1099,13 @@ namespace FlickSnap.UI.DrawOnScreen
 
             _canvasHotkeys.Reset();
             SetPanKey(false);
+            if (OperatingSystem.IsWindows() && !State.Hidden && !ScreenCapturePage.IsCaptureActive)
+                TakeKeyboard();
         }
 
         /// <summary>
-        /// A press on a canvas re-asserts the strip above the canvases and, should the session be drawing
-        /// without the keyboard, takes it back for the toolbar: a press
-        /// is input this process received, which is what lets it take the foreground. Windows only: a
-        /// macOS canvas is made the key window by its own click, which already keeps the keyboard ours.
+        /// A press on a canvas re-asserts the strip above the canvases. If Windows has not
+        /// activated a session window, use the pointer input to take the foreground explicitly.
         /// </summary>
         private void OnCanvasPressed()
         {

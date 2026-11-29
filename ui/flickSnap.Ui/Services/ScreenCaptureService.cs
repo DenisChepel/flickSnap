@@ -403,7 +403,7 @@ namespace FlickSnap.UI
                 "--shell-pid", Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
             };
 
-            if (!includeCursor)
+            if (!includeCursor || !settings.ScreenshotWithCursor)
                 args.Add("--no-cursor");
 
             if (!general.MaintainMinimumContrast)
