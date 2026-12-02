@@ -97,7 +97,7 @@ On Windows the recorder runs libobs on the GPU that drives the display the captu
 
 A region spanning displays driven by two different GPUs can only pick one — the most-covered display wins, and under `dxgi` the displays on the other adapter will not capture. Use `wgc` for that case. The adapter is also fixed for the process: libobs builds the graphics device on the first `obs_reset_video` and ignores the field on later ones.
 
-Downscaling preserves aspect ratio: the tightest of the two caps is applied once to both dimensions, and the output is never upscaled.
+Downscaling preserves aspect ratio: the tightest of the two caps is applied once to both dimensions, and the output is never upscaled. Without a cap the recording is the region pixel for pixel: libobs encodes a width that is a multiple of 4 and an even height, so the canvas is aligned the same way up front, dropping at most 3 px from the right edge and 1 px from the bottom rather than resampling every frame to fit.
 
 ### Settings file
 

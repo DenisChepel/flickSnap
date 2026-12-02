@@ -601,14 +601,16 @@ impl Recorder {
             let (w, h) = wait_for_picker(&source, &portal_failure, &cmd_rx, &mut early_commands);
             drop(portal_failure);
 
-            // The canvas is the stream size rounded UP to even (4:2:0 needs
-            // even dimensions), with the item at the origin, unscaled: an odd
-            // size gets a 1px black edge instead of a resample of the whole
-            // frame. Bounds cap the item at the canvas (OBS_BOUNDS_MAX_ONLY
+            // The canvas is the stream size rounded UP — the width to a
+            // multiple of 4 (libobs masks the output width so, and a narrower
+            // output than the canvas would resample every frame), the height
+            // to even (4:2:0) — with the item at the origin, unscaled: an
+            // unaligned size gets a black edge of at most 3px instead of a
+            // resample of the whole frame. Bounds cap the item at the canvas (OBS_BOUNDS_MAX_ONLY
             // scales down only when larger, anchored top-left), so a chosen
             // window that later grows is letterboxed rather than cropped, and
             // one that shrinks leaves black at the right/bottom.
-            let canvas = ((w + 1) & !1, (h + 1) & !1);
+            let canvas = ((w + 3) & !3, (h + 1) & !1);
             eprintln!(
                 "Screen-share stream chosen: {w}x{h}, recording a {}x{} canvas",
                 canvas.0, canvas.1
