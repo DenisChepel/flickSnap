@@ -24,12 +24,17 @@ impl TipRow {
     }
 }
 
+/// The magnifier row's hotkey label as the table holds it: the key is the
+/// user's (`--magnifier-keys`), so [`super::show::TipsInputs::with_magnifier_keys`]
+/// replaces it.
+pub const MAGNIFIER_HOTKEY: &str = "X";
+
 /// The panel's rows, top to bottom.
 pub const TIPS: &[TipRow] = &[
     TipRow::new("F", "Select monitor {monitor}"),
     TipRow::new("A", "Select all monitors"),
     TipRow::new("M", "Toggle cursor in screenshot"),
-    TipRow::new("X", "Toggle magnifier"),
+    TipRow::new(MAGNIFIER_HOTKEY, "Toggle magnifier"),
     TipRow::new("D", "Toggle debug stats"),
     TipRow::new("T", "Show or hide this panel"),
     TipRow::new("Q", "Hide or show the overlay"),

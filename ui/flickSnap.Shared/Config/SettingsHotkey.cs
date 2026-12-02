@@ -176,6 +176,18 @@ namespace FlickSnap.Config
 
         public static GestureList DefaultEyedropperShortcuts { get; } = GestureList.Of(new HotkeyGesture(HotkeyKey.F));
 
+        /// <summary>The capture overlay's magnifier toggle. A key inside the overlay, not a global
+        /// hotkey: only bare letters the overlay does not already use reach it (the shell passes
+        /// them as <c>--magnifier-keys</c>, see <c>CaptureOverlayKeys</c>).</summary>
+        [DisplayName("Capture Magnifier")]
+        public GestureList CaptureMagnifierShortcut
+        {
+            get => _captureMagnifierShortcut;
+            set => Set(ref _captureMagnifierShortcut, value ?? GestureList.Empty);
+        }
+
+        public static GestureList DefaultCaptureMagnifierShortcuts { get; } = GestureList.Of(new HotkeyGesture(HotkeyKey.X));
+
         // the tool windows, in the tray menu's order. Opening one is never urgent the way a
         // screenshot is, so none of them ships with a gesture (see the no-default reasoning below).
         [DisplayName("Color Wheel")]
@@ -229,6 +241,7 @@ namespace FlickSnap.Config
 
         private GestureList _zoomGridShortcut = DefaultZoomGridShortcuts;
         private GestureList _eyedropperShortcut = DefaultEyedropperShortcuts;
+        private GestureList _captureMagnifierShortcut = DefaultCaptureMagnifierShortcuts;
 
         private GestureList _colorWheelShortcut = GestureList.Empty;
         private GestureList _newImageEditorShortcut = GestureList.Empty;

@@ -23,6 +23,19 @@ namespace FlickSnap.UI
         NewVideoEditor,
         ZoomGrid,
         Eyedropper,
+        CaptureMagnifier,
+    }
+
+    /// <summary>Where a hotkey action's gestures work: everywhere (registered with the OS), or
+    /// only inside one of the app's own surfaces. Gestures are unique within a scope, never across
+    /// them — the same letter may mean one thing while drawing and another in the capture overlay.</summary>
+    public enum HotkeyScope
+    {
+        Global,
+        /// <summary>Draw on Screen, while zoomed or drawing on a screenshot.</summary>
+        DrawZoom,
+        /// <summary>The capture overlay (flicksnap_capture), which takes bare letters only.</summary>
+        CaptureOverlay,
     }
 
     /// <summary>
@@ -105,7 +118,14 @@ namespace FlickSnap.UI
     {
         public HotkeyId Id { get; }
 
-        public bool IsLocal => Id is HotkeyId.ZoomGrid or HotkeyId.Eyedropper;
+        public HotkeyScope Scope => Id switch
+        {
+            HotkeyId.ZoomGrid or HotkeyId.Eyedropper => HotkeyScope.DrawZoom,
+            HotkeyId.CaptureMagnifier => HotkeyScope.CaptureOverlay,
+            _ => HotkeyScope.Global,
+        };
+
+        public bool IsLocal => Scope != HotkeyScope.Global;
 
         /// <summary>Name of the corresponding <see cref="SettingsHotkey"/> property.</summary>
         public string SettingsProperty { get; }
@@ -292,6 +312,7 @@ namespace FlickSnap.UI
                 Entry(HotkeyId.DrawOnScreenshot, nameof(SettingsHotkey.DrawOnScreenshotShortcut), s => s.DrawOnScreenshotShortcut, (s, g) => s.DrawOnScreenshotShortcut = g),
                 Entry(HotkeyId.ZoomGrid, nameof(SettingsHotkey.ZoomGridShortcut), s => s.ZoomGridShortcut, (s, g) => s.ZoomGridShortcut = g),
                 Entry(HotkeyId.Eyedropper, nameof(SettingsHotkey.EyedropperShortcut), s => s.EyedropperShortcut, (s, g) => s.EyedropperShortcut = g),
+                Entry(HotkeyId.CaptureMagnifier, nameof(SettingsHotkey.CaptureMagnifierShortcut), s => s.CaptureMagnifierShortcut, (s, g) => s.CaptureMagnifierShortcut = g),
                 Entry(HotkeyId.ColorWheel, nameof(SettingsHotkey.ColorWheelShortcut), s => s.ColorWheelShortcut, (s, g) => s.ColorWheelShortcut = g),
                 Entry(HotkeyId.NewImageEditor, nameof(SettingsHotkey.NewImageEditorShortcut), s => s.NewImageEditorShortcut, (s, g) => s.NewImageEditorShortcut = g),
                 Entry(HotkeyId.NewVideoEditor, nameof(SettingsHotkey.NewVideoEditorShortcut), s => s.NewVideoEditorShortcut, (s, g) => s.NewVideoEditorShortcut = g),
@@ -415,7 +436,7 @@ namespace FlickSnap.UI
             // moment the feature comes back.
             foreach (var other in _entries)
             {
-                if (other == entry || other.IsLocal != entry.IsLocal)
+                if (other == entry || other.Scope != entry.Scope)
                     continue;
 
                 var current = GetGestures(other);
@@ -489,6 +510,14 @@ namespace FlickSnap.UI
             {
                 foreach (var shortcut in entry.Shortcuts)
                 {
+                    // the overlay is its own process with its own key handling: only a free bare
+                    // letter reaches it, and nothing else on the system competes for one
+                    if (entry.Scope == HotkeyScope.CaptureOverlay)
+                    {
+                        shortcut.SetStatus(false, CaptureOverlayKeys.MagnifierError(shortcut.Gesture));
+                        continue;
+                    }
+
                     var error = _isReserved(shortcut.Gesture) ? ReservedMessage
                         : !DrawOnScreen.DrawHotkeys.CanUseForLocalShortcut(shortcut.Gesture)
                             ? "This combination is already used by a drawing tool or command."

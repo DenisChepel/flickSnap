@@ -5,6 +5,7 @@
     xmlns:controls="clr-namespace:FlickSnap.UI.Controls"
     xmlns:insp="clr-namespace:FlickSnap.UI.VideoEditor.Inspector"
     xmlns:local="clr-namespace:FlickSnap.UI"
+    xmlns:loc="using:FlickSnap.Localization"
     xmlns:tl="clr-namespace:FlickSnap.UI.VideoEditor.Timeline"
     xmlns:ve="clr-namespace:FlickSnap.UI.VideoEditor"
     DragDrop.AllowDrop="True"
@@ -513,10 +514,21 @@
                     VerticalAlignment="Center" />
                 <controls:CaptionedCheckBox
                     x:Name="chkFit"
-                    Margin="2,0,8,0"
+                    Margin="5,0,11,0"
                     Caption="Fit"
                     IsChecked="{Binding ElementName=preview, Path=FitToWindow, Mode=TwoWay}"
-                    ToolTip.Tip="Scale the preview to fill the window; off caps it at 100%" />
+                    ToolTip.Tip="{loc:T Video_PreviewFitTip}" />
+                <!--  the app's plain button (filled, rounded), last in the cluster; shown only
+                      while the preview is not already at 100% (UpdateZoomReadout)  -->
+                <Button
+                    x:Name="btnActualSize"
+                    Margin="0,0,8,0"
+                    VerticalAlignment="Center"
+                    Click="actualSize_Click"
+                    Content="100%"
+                    Foreground="White"
+                    IsVisible="False"
+                    ToolTip.Tip="{loc:T Video_PreviewActualSizeTip}" />
             </StackPanel>
 
             <controls:ToolButton
@@ -669,6 +681,14 @@
                         </ToolTip>
                     </ToolTip.Tip>
                 </controls:ToolButton>
+
+                <controls:ToolButton
+                    x:Name="btnAddTextSquare"
+                    Command="{Binding CommandAddTextSquare}"
+                    IconPath="{StaticResource IconToolTextSquare}"
+                    ToolTip.Tip="{loc:T Video_AddTextSquareTip}"
+                    ToolTip.HorizontalOffset="6"
+                    ToolTip.Placement="Right" />
 
                 <controls:ToolButton
                     x:Name="btnAddShape"
@@ -1126,11 +1146,8 @@
             </DockPanel>
         </Border>
 
-        <!--  timeline: sized to its rows (ruler + one row per track + scrollbar), never
-              scrolled: every row is always in view. When the rows would crowd the preview the
-              video rows compact (TimelineControl.SharedHeight, set from code-behind). The
-              transport bar's collapse button hides this whole border (the preview takes the
-              space).  -->
+        <!--  The track rows scroll together beneath a pinned ruler. The transport toggle
+              hides the whole timeline so the preview can take its space.  -->
         <Border
             x:Name="timelineBorder"
             Grid.Row="3"

@@ -300,6 +300,69 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
+        public void The_magnifier_key_is_an_overlay_letter_and_never_registered_globally()
+        {
+            var (manager, host, settings) = Create();
+            using var lifetime = manager;
+            var magnifier = manager.GetEntry(HotkeyId.CaptureMagnifier);
+            Assert.Equal(HotkeyScope.CaptureOverlay, magnifier.Scope);
+            Assert.True(magnifier.IsLocal);
+            Assert.Equal(new HotkeyGesture(HotkeyKey.X), Assert.Single(magnifier.Gestures));
+            Assert.Empty(Assert.Single(magnifier.Shortcuts).Error);
+            Assert.DoesNotContain(host.Live, r => r.Gesture.Key == HotkeyKey.X);
+
+            magnifier.ReplaceGesture(0, new HotkeyGesture(HotkeyKey.Z));
+            Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.Z)), settings.CaptureMagnifierShortcut);
+            Assert.Empty(Assert.Single(magnifier.Shortcuts).Error);
+
+            // C is the overlay's COPY, and the overlay only takes bare letters
+            magnifier.ReplaceGesture(0, new HotkeyGesture(HotkeyKey.C));
+            Assert.Contains("already uses", Assert.Single(magnifier.Shortcuts).Error);
+            magnifier.ReplaceGesture(0, CtrlShift1);
+            Assert.Contains("single letter", Assert.Single(magnifier.Shortcuts).Error);
+            Assert.DoesNotContain(host.Live, r => Equals(r.Gesture, CtrlShift1));
+        }
+
+        [Fact]
+        public void The_magnifier_and_the_pixel_grid_live_in_different_places_so_may_share_a_letter()
+        {
+            var (manager, _, settings) = Create();
+            using var lifetime = manager;
+            manager.GetEntry(HotkeyId.CaptureMagnifier).ReplaceGesture(0, new HotkeyGesture(HotkeyKey.G));
+
+            Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.G)), settings.CaptureMagnifierShortcut);
+            Assert.Equal(SettingsHotkey.DefaultZoomGridShortcuts, settings.ZoomGridShortcut);
+        }
+
+        [Fact]
+        public void The_overlay_gets_the_usable_magnifier_letters_and_nothing_at_the_default()
+        {
+            var root = new SettingsRoot { Hotkeys = new SettingsHotkey(OSPlatform.Windows) };
+            root.General.UseSystemAccentColor = false;
+            List<string> Args() => CaptureArguments.BuildStandby(@"C:\sessions", root).ToList();
+            string Value(List<string> args) => args[args.IndexOf("--magnifier-keys") + 1];
+
+            Assert.DoesNotContain("--magnifier-keys", Args());
+
+            root.Hotkeys.CaptureMagnifierShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.Z),
+                new HotkeyGesture(HotkeyKey.C), CtrlShift1, new HotkeyGesture(HotkeyKey.X));
+            Assert.Equal("zx", Value(Args()));
+
+            root.Hotkeys.CaptureMagnifierShortcut = GestureList.Empty;
+            Assert.Equal("none", Value(Args()));
+        }
+
+        [Theory]
+        [InlineData(HotkeyKey.X, HotkeyModifiers.None, 'x')]
+        [InlineData(HotkeyKey.A, HotkeyModifiers.None, 'a')]
+        [InlineData(HotkeyKey.X, HotkeyModifiers.Shift, null)]
+        [InlineData(HotkeyKey.D1, HotkeyModifiers.None, null)]
+        public void Only_a_bare_letter_is_an_overlay_key(HotkeyKey key, HotkeyModifiers modifiers, char? expected)
+        {
+            Assert.Equal(expected, CaptureOverlayKeys.LetterOf(new HotkeyGesture(key, modifiers)));
+        }
+
+        [Fact]
         public void The_macos_defaults_register()
         {
             // what a fresh Mac starts with: both region gestures and the screen one, each live

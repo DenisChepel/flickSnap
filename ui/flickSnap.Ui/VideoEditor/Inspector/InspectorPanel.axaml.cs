@@ -106,8 +106,13 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             dotKeyFilter.DefaultValue = SelectedItemViewModel.DefaultKeystrokeFilterOption;
 
             btnFont.Click += async (_, _) => await PickFontAsync();
+            btnFillVideoCanvas.Click += (_, _) => _vm?.FillVideoCanvas();
             colorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.TextColorHex, hex => _vm.TextColorHex = hex);
+            textSquareBorderWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
+                () => _vm.TextSquareBorderColorHex, hex => _vm.TextSquareBorderColorHex = hex);
+            textSquareBackgroundWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
+                () => _vm.TextSquareBackgroundColorHex, hex => _vm.TextSquareBackgroundColorHex = hex);
             surroundColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
                 () => _vm.SurroundColorHex, hex => _vm.SurroundColorHex = hex);
             cursorClickColorWell.PointerPressed += (sender, e) => OpenColorPicker((Control)sender, e,
@@ -165,6 +170,8 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                     RefreshFontButton();
                     break;
                 case nameof(SelectedItemViewModel.TextColorHex):
+                case nameof(SelectedItemViewModel.TextSquareBorderColorHex):
+                case nameof(SelectedItemViewModel.TextSquareBackgroundColorHex):
                 case nameof(SelectedItemViewModel.SurroundColorHex):
                 case nameof(SelectedItemViewModel.CursorClickColorHex):
                 case nameof(SelectedItemViewModel.BackgroundColorHex):
@@ -212,6 +219,10 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         private void RefreshColorWells()
         {
             RefreshColorWell(txtColorHex, colorSwatch, _vm?.TextColorHex, "#FFFFFFFF");
+            RefreshColorWell(txtTextSquareBorderHex, textSquareBorderSwatch,
+                _vm?.TextSquareBorderColorHex, TextSquareStyle.DefaultBorderColor);
+            RefreshColorWell(txtTextSquareBackgroundHex, textSquareBackgroundSwatch,
+                _vm?.TextSquareBackgroundColorHex, TextSquareStyle.DefaultBackgroundColor);
             RefreshColorWell(txtSurroundColorHex, surroundColorSwatch, _vm?.SurroundColorHex,
                 _vm?.DefaultSurroundColorHex ?? "#80000000");
             RefreshColorWell(txtCursorClickColorHex, cursorClickColorSwatch, _vm?.CursorClickColorHex,

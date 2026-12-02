@@ -5,6 +5,8 @@
     xmlns:colors="clr-namespace:FlickSnap.UI.Dialogs.ColorPicker"
     xmlns:controls="clr-namespace:FlickSnap.UI.Controls"
     xmlns:insp="clr-namespace:FlickSnap.UI.VideoEditor.Inspector"
+    xmlns:loc="using:FlickSnap.Localization"
+    xmlns:model="using:FlickSnap.VideoSDK.Model"
     xmlns:ve="clr-namespace:FlickSnap.UI.VideoEditor">
 
     <UserControl.Resources>
@@ -799,9 +801,23 @@
                         <Rectangle Classes="sectionRule" />
                     </DockPanel>
 
+                    <Button
+                        x:Name="btnFillVideoCanvas"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        IsEnabled="{Binding CanFillVideoCanvas}"
+                        IsVisible="{Binding ShowFillVideoCanvas}"
+                        Content="{loc:T Video_FillCanvas}" />
+
+                    <TextBlock
+                        Classes="dim"
+                        IsVisible="{Binding ShowVideoBackgroundHint}"
+                        Text="{loc:T Video_MoveResizeNeedsBackground}"
+                        TextWrapping="Wrap" />
+
                     <!--  0-100% of the canvas, except for a line or arrow, whose padded box may
                           legally sit centered off the canvas (see PositionMin)  -->
-                    <DockPanel Classes="row" IsEnabled="{Binding PlacementEditable}">
+                    <DockPanel Classes="row" IsEnabled="{Binding MoveResizeEditable}">
                         <Panel Classes="dot" DockPanel.Dock="Left">
                             <controls:ResetDefaultButton CurrentValue="{Binding PositionX, Mode=TwoWay}" DefaultValue="0.5" />
                         </Panel>
@@ -815,7 +831,7 @@
                             Value="{Binding PositionX, Mode=TwoWay}" />
                     </DockPanel>
 
-                    <DockPanel Classes="row" IsEnabled="{Binding PlacementEditable}">
+                    <DockPanel Classes="row" IsEnabled="{Binding MoveResizeEditable}">
                         <Panel Classes="dot" DockPanel.Dock="Left">
                             <controls:ResetDefaultButton CurrentValue="{Binding PositionY, Mode=TwoWay}" DefaultValue="0.5" />
                         </Panel>
@@ -829,7 +845,7 @@
                             Value="{Binding PositionY, Mode=TwoWay}" />
                     </DockPanel>
 
-                    <DockPanel Classes="row" IsEnabled="{Binding PlacementEditable}" IsVisible="{Binding ShowScale}">
+                    <DockPanel Classes="row" IsEnabled="{Binding MoveResizeEditable}" IsVisible="{Binding ShowScale}">
                         <Panel Classes="dot" DockPanel.Dock="Left">
                             <controls:ResetDefaultButton CurrentValue="{Binding Scale, Mode=TwoWay}" DefaultValue="1" />
                         </Panel>
@@ -845,7 +861,7 @@
                             Value="{Binding Scale, Mode=TwoWay}" />
                     </DockPanel>
 
-                    <DockPanel Classes="row" IsEnabled="{Binding PlacementEditable}" IsVisible="{Binding ShowScaleHeight}">
+                    <DockPanel Classes="row" IsEnabled="{Binding MoveResizeEditable}" IsVisible="{Binding ShowScaleHeight}">
                         <!--  the same 100% the Width row resets to: for a wallpaper that is the
                               output canvas (100% x 100% is the insertion size), and for an
                               unlocked picture it is the canvas height, the one value the axis has
@@ -1025,6 +1041,7 @@
                             Classes="ratioTile"
                             GroupName="ItemAspect"
                             IsChecked="{Binding AspectUnlocked, Mode=TwoWay}"
+                            IsEnabled="{Binding MoveResizeEditable}"
                             Theme="{StaticResource RatioTile}"
                             ToolTip.Tip="Unlocked — size the width and height freely (adds edge handles on the preview)">
                             <!--  Width only, height from the ink — a fixed Height would top-align
@@ -1544,10 +1561,109 @@
                         </Border>
                     </DockPanel>
 
-                    <DockPanel Classes="row">
+                    <DockPanel Classes="row" IsVisible="{Binding !ShowTextSquare}">
                         <Panel Classes="dot" DockPanel.Dock="Left" />
                         <TextBlock Classes="label" Text="Align" />
                         <controls:ThemedDropDown x:Name="comboAlign" SelectedItem="{Binding TextAlign, Mode=TwoWay}" />
+                    </DockPanel>
+                </StackPanel>
+
+                <StackPanel Classes="section" IsVisible="{Binding ShowTextSquare}">
+                    <DockPanel>
+                        <TextBlock Classes="section" Text="{loc:T Editor_TextSquare}" />
+                        <Rectangle Classes="sectionRule" />
+                    </DockPanel>
+
+                    <DockPanel Classes="row" IsEnabled="{Binding PlacementEditable}">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Video_TextBoxWidth}" />
+                        <controls:ThemedSpinner
+                            Min="0"
+                            SpinAmount="1"
+                            Suffix="px"
+                            ToolTip.Tip="{loc:T Video_TextBoxWidthTip}"
+                            Value="{Binding TextBoxWidth, Mode=TwoWay}" />
+                    </DockPanel>
+
+                    <DockPanel Classes="row">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Editor_TextBoxPadding}" />
+                        <controls:ThemedSpinner
+                            Min="0"
+                            SnapToWholeNumber="True"
+                            SpinAmount="1"
+                            Suffix="px"
+                            Value="{Binding TextBoxPadding, Mode=TwoWay}" />
+                    </DockPanel>
+
+                    <DockPanel Classes="row">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Editor_TextSquareBackground}" />
+                        <Border
+                            x:Name="textSquareBackgroundWell"
+                            Margin="6,0,0,0"
+                            HorizontalAlignment="Right"
+                            Classes="well"
+                            BorderThickness="1"
+                            Cursor="Hand">
+                            <StackPanel
+                                Margin="6,0,0,0"
+                                HorizontalAlignment="Left"
+                                Orientation="Horizontal"
+                                Spacing="6">
+                                <Border Width="14" Height="14" VerticalAlignment="Center" BorderBrush="White" BorderThickness="1">
+                                    <Rectangle x:Name="textSquareBackgroundSwatch" />
+                                </Border>
+                                <TextBlock x:Name="txtTextSquareBackgroundHex" VerticalAlignment="Center" Classes="dim" />
+                            </StackPanel>
+                        </Border>
+                    </DockPanel>
+
+                    <DockPanel Classes="row">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Editor_TextSquareBorderColor}" />
+                        <Border
+                            x:Name="textSquareBorderWell"
+                            Margin="6,0,0,0"
+                            HorizontalAlignment="Right"
+                            Classes="well"
+                            BorderThickness="1"
+                            Cursor="Hand">
+                            <StackPanel
+                                Margin="6,0,0,0"
+                                HorizontalAlignment="Left"
+                                Orientation="Horizontal"
+                                Spacing="6">
+                                <Border Width="14" Height="14" VerticalAlignment="Center" BorderBrush="White" BorderThickness="1">
+                                    <Rectangle x:Name="textSquareBorderSwatch" />
+                                </Border>
+                                <TextBlock x:Name="txtTextSquareBorderHex" VerticalAlignment="Center" Classes="dim" />
+                            </StackPanel>
+                        </Border>
+                    </DockPanel>
+
+                    <DockPanel Classes="row">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Editor_TextSquareBorderWidth}" />
+                        <controls:ThemedSpinner
+                            Max="{x:Static model:TextSquareStyle.MaxBorderWidth}"
+                            Min="0"
+                            SnapToWholeNumber="True"
+                            SpinAmount="1"
+                            Suffix="px"
+                            Value="{Binding TextSquareBorderWidth, Mode=TwoWay}" />
+                    </DockPanel>
+
+                    <DockPanel Classes="row">
+                        <Panel Classes="dot" DockPanel.Dock="Left" />
+                        <TextBlock Classes="label" Text="{loc:T Editor_TextSquareRadius}" />
+                        <controls:ThemedSpinner
+                            Max="{x:Static model:TextSquareStyle.MaxCornerRadius}"
+                            Min="0"
+                            SnapToWholeNumber="True"
+                            SpinAmount="1"
+                            Suffix="px"
+                            Value="{Binding TextSquareCornerRadius, Mode=TwoWay}" />
                     </DockPanel>
                 </StackPanel>
 

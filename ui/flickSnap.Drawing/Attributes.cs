@@ -31,6 +31,8 @@ namespace FlickSnap.Drawing
 
         /// <summary>A background fill color, separate from the (foreground) color.</summary>
         Fill = 1 << 15,
+        BorderColor = 1 << 16,
+        TextBoxPadding = 1 << 17,
     }
 
     /// <summary>

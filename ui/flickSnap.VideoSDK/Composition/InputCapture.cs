@@ -401,6 +401,11 @@ namespace FlickSnap.VideoSDK.Composition
         public bool IsInactiveAt(int index)
             => index >= 0 && index < _inactive.Length && _inactive[index];
 
+        // The sidecar rounds frame times to microseconds, while video uses 100 ns ticks.
+        // Treat the two representations of the same instant as a match. Otherwise a
+        // rounded-up sample gets skipped and the previous position is drawn twice.
+        internal int CursorSampleIndexAt(double timeMs) => LatestAtOrBefore(timeMs + 0.001);
+
         /// <summary>The index into <see cref="Frames"/> of the latest frame at or before
         /// <paramref name="timeMs"/>, or -1. The index form of <see cref="FrameAt"/> for callers
         /// that walk neighbors.</summary>

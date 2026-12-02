@@ -77,6 +77,9 @@ namespace FlickSnap.UI
             SettingsRoot.Current.Recording.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.Uploads.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.ShareRegion.PropertyChanged += OnSettingsChanged;
+            // the magnifier's key (--magnifier-keys); the global hotkeys beside it change no argument
+            // and are deduped away the same way
+            SettingsRoot.Current.Hotkeys.PropertyChanged += OnSettingsChanged;
             _ = Task.Run(RunAsync);
         }
 
@@ -450,6 +453,7 @@ namespace FlickSnap.UI
             SettingsRoot.Current.Recording.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.Uploads.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.ShareRegion.PropertyChanged -= OnSettingsChanged;
+            SettingsRoot.Current.Hotkeys.PropertyChanged -= OnSettingsChanged;
             Interlocked.CompareExchange(ref _current, null, this);
             _onFallback = null;
             _stop.Cancel();

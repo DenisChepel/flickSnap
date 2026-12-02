@@ -48,6 +48,18 @@ namespace FlickSnap.UI.VideoEditor.Timeline
     /// </summary>
     internal static class TimelineRowLayout
     {
+        private const int MaxVisibleRows = 10;
+
+        /// <summary>The height through the tenth row, including the gaps between blocks.</summary>
+        public static double VisibleRowsHeight(IReadOnlyList<TimelineRow> rows) =>
+            rows.Count == 0 ? 0 : rows[Math.Min(rows.Count, MaxVisibleRows) - 1].Bottom;
+
+        /// <summary>On smaller windows, give the preview at least half the shared space.</summary>
+        public static double RowsViewportHeight(double rowsHeight, double chromeHeight, double sharedHeight) =>
+            sharedHeight > 0 && double.IsFinite(sharedHeight)
+                ? Math.Min(rowsHeight, Math.Max(0, sharedHeight * CompactShare - chromeHeight))
+                : rowsHeight;
+
         /// <summary>Video rows carry a filmstrip, so they get the tall row.</summary>
         public const double VideoRowHeight = 56;
 
@@ -90,8 +102,8 @@ namespace FlickSnap.UI.VideoEditor.Timeline
         /// When the timeline gives its video rows the audio row's height
         /// (<see cref="Build"/>'s <c>compact</c>): when the rows at full height would take more than
         /// this share of the height the preview and the timeline split between them, so the preview
-        /// would end up the smaller of the two. Every row is still shown, at a height that still
-        /// holds a filmstrip, and nothing else changes size.
+        /// would end up the smaller of the two. Compacted video rows use a height that still
+        /// holds a filmstrip.
         ///
         /// <para>Why a share of the space and not the preview's zoom: the zoom depends on the
         /// recording's resolution (a 4K screen is under 30% in any window on a 1080p display), the

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using FlickSnap.UI.VideoEditor;
 using FlickSnap.UI.VideoEditor.Inspector;
 using FlickSnap.VideoSDK.Composition;
 using FlickSnap.VideoSDK.Editing;
@@ -58,6 +59,47 @@ namespace FlickSnap.VideoSDK.Tests
             => SelectedItemViewModel.BackgroundStyleOptions.First(o => o.Value == id);
 
         // ------------------------------------------------------------------ sections
+
+        [Fact]
+        public void Video_moves_and_resizes_only_with_a_background_but_can_fill_canvas_without_one()
+        {
+            var source = new Source { Id = Guid.NewGuid(), Path = "test.mp4" };
+            source.Streams.Add(new SourceStream
+            {
+                Index = 0, Kind = StreamKind.Video, Width = 1600, Height = 900,
+                AvgFrameRateNum = 30, AvgFrameRateDen = 1, DurationTicks = Ms(5_000),
+            });
+            var track = new Track { Id = Guid.NewGuid(), Kind = TrackKind.Video, Name = "Video" };
+            var video = new Item
+            {
+                Id = Guid.NewGuid(), TrackId = track.Id, DurationTicks = Ms(5_000),
+                Content = new MediaContent { SourceId = source.Id, StreamIndex = 0 },
+                Transform = new Transform { X = 0.25, Y = 0.3, Scale = 0.4, Rotation = 20 },
+            };
+            var session = new EditorSession(new Project
+            {
+                Output = new OutputSettings { WidthPx = 800, HeightPx = 800, FpsNum = 30, FpsDen = 1, SampleRate = 48000 },
+                Sources = { source }, Tracks = { track }, Items = { video },
+            }, null, null);
+            var vm = new SelectedItemViewModel { Session = session };
+            session.Select(video.Id);
+
+            Assert.False(vm.MoveResizeEditable);
+            Assert.True(vm.CanFillVideoCanvas);
+            vm.FillVideoCanvas();
+            Assert.True(ItemPlacement.TryResolve(session.Project, LiveItem(session, video.Id),
+                800, 800, out var full));
+            Assert.Equal((0d, 0d, 800d, 800d), (full.X, full.Y, full.W, full.H));
+            Assert.Equal(0, LiveItem(session, video.Id).Transform.Rotation);
+            session.Undo();
+            Assert.Equal(0.4, LiveItem(session, video.Id).Transform.Scale);
+
+            var background = session.AddBackground(0, Ms(5_000));
+            Assert.True(vm.MoveResizeEditable);
+            session.SetTrackHidden(background.TrackId, true);
+            Assert.False(vm.MoveResizeEditable);
+            Assert.True(vm.CanFillVideoCanvas);
+        }
 
         [Fact]
         public void ABackgroundItem_LightsItsOwnSection_AndEveryPictureSection()

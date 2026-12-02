@@ -317,6 +317,19 @@ public sealed class Project
                         errors.Add($"Obscure item {item.Id} has a non-ramp exit transition ({item.Exit.Kind}).");
                     break;
 
+                case TextContent { Square: { } square }:
+                    if (track is { Kind: TrackKind.Audio })
+                        errors.Add($"Item {item.Id} places a text box on audio track {track.Id}.");
+                    if (!double.IsFinite(square.Width) || square.Width < 0)
+                        errors.Add($"Item {item.Id} has an invalid text box width {square.Width}.");
+                    if (!double.IsFinite(square.Padding) || square.Padding < 0)
+                        errors.Add($"Item {item.Id} has invalid text box padding {square.Padding}.");
+                    if (!(square.BorderWidth >= 0 && square.BorderWidth <= TextSquareStyle.MaxBorderWidth))
+                        errors.Add($"Item {item.Id} has an invalid text box border width {square.BorderWidth}.");
+                    if (!(square.CornerRadius >= 0 && square.CornerRadius <= TextSquareStyle.MaxCornerRadius))
+                        errors.Add($"Item {item.Id} has an invalid text box corner radius {square.CornerRadius}.");
+                    break;
+
                 case ShapeContent shape:
                     // picture content, so the audio-row rule is restated here. Colors are not
                     // checked: an unparseable one draws the default, as a text card's does.

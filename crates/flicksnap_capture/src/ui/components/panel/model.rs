@@ -662,6 +662,24 @@ mod tests {
         }
     }
 
+    /// The magnifier key may be any letter outside `RESERVED_OVERLAY_KEYS`
+    /// (the shell mirrors the list to keep such a key off its Hotkeys page),
+    /// so the list must hold every letter the overlay answers to: every
+    /// accelerator of every strip, the M/D toggles and the pre-capture F, A,
+    /// T and Q (`App::window_event`). And nothing else, or a free letter
+    /// would be refused for no reason.
+    #[test]
+    fn reserved_overlay_keys_cover_every_overlay_letter() {
+        let mut keys: Vec<char> = "dmfatq".chars().collect();
+        for set in PanelButtonSet::ALL {
+            keys.extend(set.defs().iter().map(|def| def.accel_key()));
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let reserved: String = keys.into_iter().collect();
+        assert_eq!(reserved, crate::settings::RESERVED_OVERLAY_KEYS);
+    }
+
     /// The highest-risk failure mode of a two-set panel: a key firing a
     /// button the user cannot see. 'e' (EDIT) and 'l' (SCROLL) belong to
     /// the capture strip, 'b' (BACK) to the OCR strip — none may leak

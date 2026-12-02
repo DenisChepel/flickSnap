@@ -22,8 +22,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
     /// badge (on placement-locked rows), the link badge (on rows in a group), a
     /// duplicate button, the enable button (eye →
     /// <c>Track.Hidden</c> for picture rows, speaker → <c>Track.Muted</c> for audio rows) and a
-    /// delete button. Rebuilt wholesale on Structural project changes — under ten rows, so there
-    /// is nothing to diff.
+    /// delete button. Rebuilt on Structural project changes.
     ///
     /// <para>The badges are labels, not buttons: the link's tint says which group, and the commands
     /// that change a group act on the selection, from the keyboard, the clip menu and the inspector's
@@ -85,9 +84,24 @@ namespace FlickSnap.UI.VideoEditor.Timeline
 
         public TrackHeaderPanel()
         {
+            // The clip surface uses the exact row offsets from TimelineRowLayout.
+            // Rounding each header separately at fractional DPI accumulates vertical drift.
+            UseLayoutRounding = false;
             Children.Add(_stack);
             Children.Add(_indicator);
             _drag = new RowReorderDrag(this, this, _indicator, this);
+        }
+
+        internal void BringTrackIntoView(Guid trackId)
+        {
+            for (var i = 0; i < _rows.Count; i++)
+            {
+                if (_rows[i].TrackId != trackId)
+                    continue;
+
+                _rowVisuals[i].BringIntoView();
+                return;
+            }
         }
 
         public void SetSession(EditorSession session)

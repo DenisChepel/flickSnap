@@ -157,7 +157,9 @@ namespace FlickSnap.UI.VideoEditor.Timeline
                 return 0;
 
             var spanTicks = viewportWidth * ticksPerPixel;
-            if (durationTicks <= spanTicks)
+            // Use the same tick resolution as TimelineViewport.VisibleTicks. At fit, division
+            // and multiplication can leave a fractional tick that would trigger full overscroll.
+            if (durationTicks <= Math.Round(spanTicks))
                 return 0;
 
             return (long)Math.Round(durationTicks - spanTicks + OverscrollPx * ticksPerPixel);

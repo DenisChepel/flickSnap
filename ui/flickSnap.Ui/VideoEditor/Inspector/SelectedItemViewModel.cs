@@ -1553,6 +1553,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         {
             OnPropertyChanged(nameof(CropManual));
             OnPropertyChanged(nameof(CropFollowsWindow));
+            OnPropertyChanged(nameof(CanFillVideoCanvas));
             OnPropertyChanged(nameof(ShowCropInsets));
             OnPropertyChanged(nameof(ShowCropWindow));
             OnPropertyChanged(nameof(ShowAspect));
@@ -2068,6 +2069,79 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             }
         }
 
+        private TextSquareStyle _textSquare;
+        public bool ShowTextSquare => _textSquare != null;
+
+        public string TextSquareBackgroundColorHex
+        {
+            get => _textSquare?.BackgroundColor ?? TextSquareStyle.DefaultBackgroundColor;
+            set => EditTextSquare(nameof(TextSquareBackgroundColorHex), square => square with { BackgroundColor = IsHexColor(value) ? value.Trim() : TextSquareBackgroundColorHex });
+        }
+
+        public string TextSquareBorderColorHex
+        {
+            get => _textSquare?.BorderColor ?? TextSquareStyle.DefaultBorderColor;
+            set => EditTextSquare(nameof(TextSquareBorderColorHex), square => square with { BorderColor = IsHexColor(value) ? value.Trim() : TextSquareBorderColorHex });
+        }
+
+        public double TextSquareBorderWidth
+        {
+            get => _textSquare?.BorderWidth ?? 0;
+            set => EditTextSquare(nameof(TextSquareBorderWidth), square => square with { BorderWidth = Clamp(value, 0, TextSquareStyle.MaxBorderWidth) });
+        }
+
+        public double TextSquareCornerRadius
+        {
+            get => _textSquare?.CornerRadius ?? 0;
+            set => EditTextSquare(nameof(TextSquareCornerRadius), square => square with { CornerRadius = Clamp(value, 0, TextSquareStyle.MaxCornerRadius) });
+        }
+
+        public double TextBoxPadding
+        {
+            get => _textSquare?.Padding ?? TextSquareStyle.DefaultPadding;
+            set
+            {
+                if (double.IsFinite(value))
+                    EditTextSquare(nameof(TextBoxPadding), box => box with { Padding = Math.Max(0, value) });
+            }
+        }
+
+        public double TextBoxWidth
+        {
+            get => _textSquare?.Width ?? 0;
+            set
+            {
+                if (double.IsFinite(value))
+                    EditTextSquare(nameof(TextBoxWidth), box => box with { Width = Math.Max(0, value) }, placement: true);
+            }
+        }
+
+        private void SyncTextSquare(TextSquareStyle square)
+        {
+            Set(ref _textSquare, square, nameof(ShowTextSquare),
+                nameof(TextSquareBackgroundColorHex),
+                nameof(TextSquareBorderColorHex),
+                nameof(TextSquareBorderWidth),
+                nameof(TextSquareCornerRadius),
+                nameof(TextBoxPadding), nameof(TextBoxWidth));
+        }
+
+        private void EditTextSquare(string property, Func<TextSquareStyle, TextSquareStyle> edit, bool placement = false)
+        {
+            if (_syncing || _textSquare is not { } current)
+                return;
+
+            var updated = edit(current);
+            if (updated == current)
+                return;
+
+            if (placement)
+                EditPlacement($"sel:{property}", item => ((TextContent)item.Content).Square = updated);
+            else
+                EditContent<TextContent>($"sel:{property}", text => text.Square = updated);
+            SyncTextSquare((SelectedItem?.Content as TextContent)?.Square);
+        }
+
         // ------------------------------------------------------------------------------- audio
 
         /// <summary>Linear gain, 1 = unity. Per item: a segment quietened on purpose must stay
@@ -2195,7 +2269,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             get => _placementLocked;
             set
             {
-                if (!Set(ref _placementLocked, value, nameof(PlacementLocked), nameof(PlacementEditable), nameof(PlacementLockLabel))
+                if (!Set(ref _placementLocked, value, nameof(PlacementLocked), nameof(PlacementEditable), nameof(MoveResizeEditable), nameof(CanFillVideoCanvas), nameof(PlacementLockLabel))
                     || _syncing)
                     return;
 
@@ -2211,6 +2285,31 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         /// their section and stays editable. The session refuses the write anyway; this is what
         /// tells the user before they try.</summary>
         public bool PlacementEditable => !_placementLocked;
+
+        private bool _canMoveResize = true;
+        private bool _showFillVideoCanvas;
+        public bool MoveResizeEditable => PlacementEditable && _canMoveResize;
+        public bool ShowFillVideoCanvas => _showFillVideoCanvas;
+        public bool ShowVideoBackgroundHint => ShowFillVideoCanvas && !_canMoveResize;
+        public bool CanFillVideoCanvas => ShowFillVideoCanvas && PlacementEditable && !CropFollowsWindow;
+
+        internal void FillVideoCanvas()
+        {
+            if (!CanFillVideoCanvas || _session is not { IsGestureActive: false })
+                return;
+
+            EditPlacement("sel:fill-video-canvas", item =>
+            {
+                var transform = TransformOf(item);
+                transform.X = 0.5;
+                transform.Y = 0.5;
+                transform.Scale = 1;
+                transform.ScaleY = 1;
+                transform.Rotation = 0;
+                transform.Aspect = null;
+                transform.AspectStretch = false;
+            }, origin: null);
+        }
 
         /// <summary>The row's enable toggle (video). Mirrors <see cref="Track.Hidden"/>.</summary>
         public bool TrackHidden
@@ -3818,8 +3917,12 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 CommandUngroup.RaiseCanExecuteChanged();
                 CommandUngroupAll.RaiseCanExecuteChanged();
                 Set(ref _showPlacementLock, visual, nameof(ShowPlacementLock));
+                Set(ref _canMoveResize, ItemPlacement.CanMoveResize(_session?.Project, item),
+                    nameof(MoveResizeEditable), nameof(ShowVideoBackgroundHint));
+                Set(ref _showFillVideoCanvas, ItemPlacement.IsVideoClip(_session?.Project, item),
+                    nameof(ShowFillVideoCanvas), nameof(CanFillVideoCanvas), nameof(ShowVideoBackgroundHint));
                 Set(ref _placementLocked, track?.PlacementLocked ?? false,
-                    nameof(PlacementLocked), nameof(PlacementEditable), nameof(PlacementLockLabel));
+                    nameof(PlacementLocked), nameof(PlacementEditable), nameof(MoveResizeEditable), nameof(CanFillVideoCanvas), nameof(PlacementLockLabel));
 
                 var media = item?.Content as MediaContent;
                 var clock = item?.Content as SourceClockContent;
@@ -4016,6 +4119,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 if (!ShowCropDraw || _placementLocked)
                     CropDrawActive = false;
 
+                SyncTextSquare((item?.Content as TextContent)?.Square);
                 if (item?.Content is TextContent text)
                 {
                     Set(ref _text, text.Text, nameof(Text));

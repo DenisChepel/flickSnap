@@ -193,11 +193,11 @@ namespace FlickSnap.Drawing.Graphics
             private set => SetAndNormalize(ref _boxWidth, value);
         }
 
-        internal double TextLayoutWidth => Math.Max(WidestWord, (BoxWidth > 0 ? BoxWidth : DefaultBoxWidth) - Padding * 2);
+        internal virtual double TextLayoutWidth => Math.Max(WidestWord, (BoxWidth > 0 ? BoxWidth : DefaultBoxWidth) - Padding * 2);
 
-        private Typeface BodyTypeface => new(FontUtil.CreateSafe(FontName), FontStyle, FontWeight, FontStretch);
+        protected Typeface BodyTypeface => new(FontUtil.CreateSafe(FontName), FontStyle, FontWeight, FontStretch);
 
-        private double WidestWord
+        protected double WidestWord
         {
             get
             {
@@ -287,7 +287,7 @@ namespace FlickSnap.Drawing.Graphics
         internal virtual bool ShadowIncludesText => true;
 
         /// <summary>Inset of the body from the bounds, where the in-place editor sits.</summary>
-        internal double Padding => HasFill ? TextPadding : PlainTextPadding;
+        internal virtual double Padding => HasFill ? TextPadding : PlainTextPadding;
 
         protected virtual void DrawObjectImpl(DrawingContext context, bool showText)
         {

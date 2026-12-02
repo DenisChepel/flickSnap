@@ -89,6 +89,9 @@ flicksnap_obs_sys          -> libobs built from the crates/obs-studio submodule 
   2. The result opens in the video editor (`ui/flickSnap.Ui/VideoEditor`) over `VideoSDK`:
      - `Model/Project.cs` defines the project. `RecordingProject.Build` creates it from
        recording inputs for both the UI and legacy render arguments. `Editing/EditorSession` edits it;
+     - text boxes keep their styling under `TextContent.Square` in project JSON. Width and padding
+       are in output pixels, and zero width means automatic sizing. `Composition/FrameComposer`
+       wraps and measures the text for preview and export.
      - `Playback/CompositionPlayer` plays it, with decode in `VideoDecodeWorker`, FFmpeg 8.1
        through `FFmpeg.AutoGen`, D3D11VA or VideoToolbox and a software fallback;
      - the frame compositor and readback rings live in `Composition/`, on D3D12/Metal through

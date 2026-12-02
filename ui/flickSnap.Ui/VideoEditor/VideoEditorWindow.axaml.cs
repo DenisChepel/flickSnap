@@ -24,6 +24,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FlickSnap.Config;
 using FlickSnap.Drawing;
+using FlickSnap.Localization;
 using FlickSnap.UI.Controls;
 using FlickSnap.UI.Helpers;
 using FlickSnap.UI.Services;
@@ -193,6 +194,7 @@ namespace FlickSnap.UI.VideoEditor
         public string RedoTip => $"Redo ({CommandRedo.Gesture.ForApp()})";
 
         public RelayCommand CommandAddText { get; }
+        public RelayCommand CommandAddTextSquare { get; }
         public RelayCommand CommandAddImage { get; }
         public RelayCommand CommandAddBackground { get; }
         public RelayCommand CommandAddObscure { get; }
@@ -288,6 +290,7 @@ namespace FlickSnap.UI.VideoEditor
                 Gesture = new SimpleKeyGesture(Key.Y, KeyModifiers.Control),
             };
             CommandAddText = new RelayCommand { Executed = _ => AddText(), Text = "Add _Text" };
+            CommandAddTextSquare = new RelayCommand { Executed = _ => AddText(square: true), Text = Loc.T("Editor_TextSquare") };
             CommandAddImage = new RelayCommand { Executed = _ => _ = AddImageAsync(), Text = "Add _Image" };
             CommandAddBackground = new RelayCommand { Executed = _ => AddBackground(), Text = "Add _Background" };
             CommandAddObscure = new RelayCommand { Executed = _ => AddObscure(), Text = "Add _Obscure" };
@@ -368,6 +371,15 @@ namespace FlickSnap.UI.VideoEditor
             AddCommandKeyBinding(CommandRedo, mutatesProject: true,
                 extraGesture: new SimpleKeyGesture(Key.Z, KeyModifiers.Control | KeyModifiers.Shift));
             AddHandler(KeyDownEvent, OnTunnelKeyDown, RoutingStrategies.Tunnel);
+            AddHandler(KeyUpEvent, (_, e) =>
+            {
+                if (e.Key != Key.Space || !_spacePressed)
+                    return;
+
+                ReleaseSpace();
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel, handledEventsToo: true);
+            Deactivated += (_, _) => ReleaseSpace();
 
             // dropping files in from Explorer/Finder (DragDrop.AllowDrop is set on the window in
             // XAML and inherits down the tree). handledEventsToo: a child that consumed the drag
@@ -1284,12 +1296,14 @@ namespace FlickSnap.UI.VideoEditor
 
         /// <summary>Adds a text card at the playhead and puts the user in the field its words live
         /// in — a card reading "Title" is not the point, typing over it is.</summary>
-        private void AddText()
+        private void AddText(bool square = false)
         {
             if (!CanAddToProject)
                 return;
 
-            var item = _editor.AddText(PlayheadTicks, AddedItemDurationTicks);
+            var item = square
+                ? _editor.AddTextSquare(PlayheadTicks, AddedItemDurationTicks, Loc.T("Editor_TextSquarePlaceholder"))
+                : _editor.AddText(PlayheadTicks, AddedItemDurationTicks);
             if (item == null)
                 return;
 
@@ -1632,7 +1646,7 @@ namespace FlickSnap.UI.VideoEditor
         private void RevealNewItem(Item item)
         {
             _editor.Select(item.Id);
-            timeline.EnsureVisible(item.TimelineStartTicks, item.DurationTicks);
+            timeline.RevealItem(item);
         }
 
         /// <summary>True when a text field owns the keyboard. Modifier gestures reach their commands
@@ -1691,6 +1705,14 @@ namespace FlickSnap.UI.VideoEditor
             preview.CropDraw.Focus();
         }
 
+        private bool _spacePressed;
+
+        private void ReleaseSpace()
+        {
+            _spacePressed = false;
+            preview.SetSpacePanMode(false);
+        }
+
         private void OnTunnelKeyDown(object sender, KeyEventArgs e)
         {
             // Escape leaves "Draw crop" from anywhere, putting the crop the item had back; a drag in
@@ -1726,15 +1748,22 @@ namespace FlickSnap.UI.VideoEditor
                 return;
             }
 
-            if (e.Source is TextBox)
-                return; // spinner edits own the keyboard
+            if (e.Key == Key.Space && _spacePressed)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Source is TextBox || (e.Key == Key.Space && IsTextEditorFocused()))
+                return; // text and spinner edits own the keyboard
 
             // the properties panel's combos/checkboxes/radios need Space (their one activation
             // key) and are not transport surfaces — while focus is inside the sidebar the focused
             // control keeps the keys. A type-based guard would misfire: every toolbar button is a
             // ToolButton (a ToggleButton), and Space re-firing the last-clicked one is exactly
             // what the blanket swallow exists to prevent.
-            if (e.Source is Visual v && sidebarBorder.IsVisualAncestorOf(v))
+            var spaceOverEditor = e.Key == Key.Space && (preview.IsPointerOver || timeline.IsPointerOver);
+            if (!spaceOverEditor && e.Source is Visual v && sidebarBorder.IsVisualAncestorOf(v))
                 return;
 
             if (e.KeyModifiers != KeyModifiers.None)
@@ -1743,7 +1772,11 @@ namespace FlickSnap.UI.VideoEditor
             switch (e.Key)
             {
                 case Key.Space:
-                    TogglePlayPause();
+                    _spacePressed = true;
+                    if (preview.IsPointerOver && !IsVoiceTakeBusy)
+                        preview.SetSpacePanMode(true);
+                    else
+                        TogglePlayPause();
                     e.Handled = true;
                     return;
                 case Key.Left:
@@ -1900,6 +1933,7 @@ namespace FlickSnap.UI.VideoEditor
             ("ImportAudio", "Audio", btnImportAudio),
             ("AddImage", "Image", btnAddImage),
             ("AddText", "Text", btnAddText),
+            ("AddTextSquare", Loc.T("Editor_TextSquare"), btnAddTextSquare),
             ("AddShape", "Shape", btnAddShape),
             ("AddObscure", "Obscure", btnAddObscure),
             ("AddZoom", "Zoom", btnAddZoom),
@@ -1912,7 +1946,7 @@ namespace FlickSnap.UI.VideoEditor
 
         private static readonly string[] StripToolKeys =
         {
-            "ImportMedia", "ImportAudio", "AddImage", "AddText", "AddShape", "AddObscure",
+            "ImportMedia", "ImportAudio", "AddImage", "AddText", "AddTextSquare", "AddShape", "AddObscure",
             "AddZoom", "AddSpeed", "AddCursor", "AddKeyboard", "Voice", "AddBackground",
         };
 
@@ -3121,9 +3155,13 @@ namespace FlickSnap.UI.VideoEditor
         private void UpdateZoomReadout()
         {
             var zoom = preview.ZoomScale;
+            var percent = Math.Max(1, Math.Round(zoom * 100));
             txtZoom.Text = zoom > 0
-                ? Math.Max(1, Math.Round(zoom * 100)).ToString("0", CultureInfo.InvariantCulture) + "%"
+                ? percent.ToString("0", CultureInfo.InvariantCulture) + "%"
                 : "";
+            // the 100% button only where it would change something: the readout's own rounding,
+            // so the button never shows beside a readout that already says 100%
+            btnActualSize.IsVisible = zoom > 0 && percent != 100;
         }
 
         /// <summary>Rebuilds the aspect-ratio picker from the project and re-selects the shape it is
@@ -3225,6 +3263,11 @@ namespace FlickSnap.UI.VideoEditor
 
             _editor.SetOutputSize(w, h, this);
         }
+
+        /// <summary>The zoom bar's 100% button: the preview at one video pixel per device pixel.
+        /// Fit is a zoom baseline, not a mode the button leaves: the preview computes 100% against
+        /// whichever baseline is on.</summary>
+        private void actualSize_Click(object sender, RoutedEventArgs e) => preview.ShowActualSize();
 
         /// <summary>Sizes the canvas to the cropped picture — the selected one, or the main
         /// recording — exactly as if that size had been typed into Custom…. One undoable resize;

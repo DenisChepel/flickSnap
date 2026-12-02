@@ -60,7 +60,7 @@ namespace FlickSnap.UI.Pages
             // margin on the content (not ScrollViewer padding), like every other settings page: the
             // right/bottom clearance scrolls with it and the fields never run under the scrollbar.
             panel.Margin = new Thickness(0, 0, 16, 16);
-            Content = new FadeEdgeScrollViewer { Content = panel };
+            Content = new FadeEdgeScrollViewer { Content = panel, ScrollOverInputFields = true };
         }
 
         private static void AddPlatformNote(SettingsRowsPanel panel)
@@ -152,46 +152,10 @@ namespace FlickSnap.UI.Pages
                 SettingsControlFactory.BindVisibleWhen(editor, settings, pd);
             }
 
-            if (section.Actions.Contains(HotkeyId.CaptureRegion))
-                AddCaptureMagnifierShortcut(panel);
-
             if (section.Actions.Contains(HotkeyId.DrawOnScreen) && SettingsRoot.Current?.DrawOnScreen is { } drawing)
                 AddZoomGridDefault(panel, drawing, reset);
 
             SettingsControlFactory.GateGroupVisibility(header, gates);
-        }
-
-        private static void AddCaptureMagnifierShortcut(SettingsRowsPanel panel)
-        {
-            var label = new TextBlock
-            {
-                Text = "Magnifier",
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(RowIndent, 8, 0, 8),
-            };
-            SettingsRowsPanel.SetRole(label, SettingsRowsPanel.Role.Label);
-
-            var key = new Border
-            {
-                MinWidth = 32,
-                MinHeight = 32,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(FieldGap, 8, 4, 8),
-                CornerRadius = new CornerRadius(4),
-                Child = new TextBlock
-                {
-                    Text = "X",
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            key.Bind(Border.BackgroundProperty, key.GetResourceObservable("SemiColorFill0"));
-            AutomationProperties.SetName(key, "Magnifier shortcut X, in the capture overlay");
-            SettingsRowsPanel.SetRole(key, SettingsRowsPanel.Role.Editor);
-
-            panel.Children.Add(label);
-            panel.Children.Add(key);
         }
 
         private static void AddZoomGridDefault(SettingsRowsPanel panel, SettingsDrawOnScreen drawing, SettingsGroupReset reset)

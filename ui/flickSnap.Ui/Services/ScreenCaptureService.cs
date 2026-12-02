@@ -473,6 +473,16 @@ namespace FlickSnap.UI
                 args.Add(lastSavePath);
             }
 
+            // The magnifier's key in the overlay (Hotkeys page, Capture → Magnifier): the usable
+            // letters only (CaptureOverlayKeys), "none" when the user removed every key. Omitted
+            // at the capturer's own default.
+            var magnifier = CaptureOverlayKeys.MagnifierLetters(root.Hotkeys?.CaptureMagnifierShortcut);
+            if (magnifier != CaptureOverlayKeys.DefaultMagnifierLetters)
+            {
+                args.Add("--magnifier-keys");
+                args.Add(magnifier.Length == 0 ? "none" : magnifier);
+            }
+
             // the overlay was launched specifically to pick a recording (or sharing) region: a
             // confirmed selection immediately dispatches that action rather than offering the
             // overlay's usual buttons (DESIGN §3.1). The two flags are mutually exclusive on the

@@ -198,8 +198,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
     ///
     /// <list type="bullet">
     /// <item>Windows — a wheel over a timeline zooms around the pointer, and Shift+wheel pans. The
-    /// rows never scroll vertically (every row is always in view), so no gesture is kept for
-    /// that.</item>
+    /// timeline control handles an unmodified vertical wheel over overflowing rows separately.</item>
     /// <item>macOS — a two-finger scroll splits by its dominant axis, so the timeline reads it the
     /// way the Windows wheel reads its two: sideways pans, up/down zooms around the pointer
     /// (proportionally, since the deltas arrive as fractions of a notch rather than as whole

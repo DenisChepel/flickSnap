@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using Avalonia;
 using Avalonia.Headless.XUnit;
+using FlickSnap.Config;
 using Avalonia.Media;
 using FlickSnap.Drawing.Graphics;
 using Xunit;
@@ -263,6 +264,36 @@ namespace FlickSnap.Drawing.Tests
         }
 
         [AvaloniaFact]
+        public void TextBox_RoundTripsWithStyleAndManualWidth()
+        {
+            SettingsRoot.Current ??= new SettingsRoot();
+            var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
+            var square = new GraphicTextSquare(canvas, new Point(5, 10))
+            {
+                Body = "Text\nHere",
+                ObjectColor = Colors.DarkBlue,
+                Foreground = Colors.Cyan,
+                FontSize = 23,
+                BorderColor = Colors.Gold,
+                LineWidth = 6,
+                CornerRadius = 20,
+                TextBoxPadding = 17,
+            };
+            var rightHandle = square.GetHandle(3, new DpiScale(1, 1));
+            square.MoveHandleTo(new Point(square.Left + 320, rightHandle.Y), 3);
+            var restored = RoundTrip(square);
+            AssertRectangleState(square, restored);
+            Assert.Equal(square.Body, restored.Body);
+            Assert.Equal(Colors.Cyan, restored.Foreground);
+            Assert.Equal(23, restored.FontSize);
+            Assert.Equal(Colors.Gold, restored.BorderColor);
+            Assert.Equal(17, restored.TextBoxPadding);
+            Assert.Equal(320, restored.BoxWidth, 6);
+            restored.Normalize();
+            Assert.Equal(320, restored.Right - restored.Left, 6);
+        }
+
+        [AvaloniaFact]
         public void Image_RoundTrips()
         {
             var g = new GraphicImage(
@@ -344,7 +375,7 @@ namespace FlickSnap.Drawing.Tests
             {
                 "GraphicArrow", "GraphicBrush", "GraphicCount", "GraphicEllipse", "GraphicFilledRectangle",
                 "GraphicHighlighter", "GraphicImage", "GraphicLine", "GraphicMeasure", "GraphicMeasureArea", "GraphicPath", "GraphicPolyLine", "GraphicRectangle",
-                "GraphicStickyNote", "GraphicText",
+                "GraphicStickyNote", "GraphicText", "GraphicTextSquare",
             }, concrete);
         }
     }

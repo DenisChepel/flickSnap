@@ -47,7 +47,7 @@
         </Style>
     </UserControl.Styles>
 
-    <controls:FadeEdgeScrollViewer>
+    <controls:FadeEdgeScrollViewer ScrollOverInputFields="True">
         <StackPanel Margin="0,0,16,16" Spacing="8">
             <!-- The logo (app tile + "flickSnap" wordmark, as in the main window's sidebar), larger. -->
             <StackPanel Orientation="Horizontal" Spacing="14" HorizontalAlignment="Left"

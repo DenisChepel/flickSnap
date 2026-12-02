@@ -474,6 +474,9 @@ namespace FlickSnap.UI.Config
                         case Skill.Fill:
                             _summary.Children.Add(Swatch((Color)s.Get(StyleValue.Fill)));
                             break;
+                        case Skill.BorderColor:
+                            _summary.Children.Add(Swatch((Color)s.Get(StyleValue.BorderColor)));
+                            break;
                         default:
                             parts.Add(ValueText(s, field));
                             break;
@@ -503,6 +506,10 @@ namespace FlickSnap.UI.Config
                         return _skills.HasFlag(Skill.AutoFill) && s.Get(StyleValue.AutoFill) is true
                             ? "auto"
                             : ColorTextHelper.GetHex((Color)s.Get(StyleValue.Fill));
+                    case Skill.BorderColor:
+                        return ColorTextHelper.GetHex((Color)s.Get(StyleValue.BorderColor));
+                    case Skill.TextBoxPadding:
+                        return $"{s.Get(StyleValue.TextBoxPadding):0.#} px";
                     case Skill.Stroke:
                         return $"{s.Get(StyleValue.Stroke):0.#} px";
                     case Skill.Font:

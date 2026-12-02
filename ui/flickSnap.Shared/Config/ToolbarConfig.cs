@@ -23,6 +23,7 @@ namespace FlickSnap.Config
             ToolType.Highlighter,
             ToolType.Count,
             ToolType.Text,
+            ToolType.TextSquare,
             ToolType.StickyNote,
             ToolType.Pixelate,
         };

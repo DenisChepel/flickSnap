@@ -912,6 +912,45 @@ namespace FlickSnap.VideoSDK.Tests
 
         // -------------------------------------------------------------------------- add / import
 
+        [Theory]
+        [InlineData(5_000)]  // On the freeze frame.
+        [InlineData(12_000)] // Just after the final video clip, where the row is free.
+        public void Text_box_uses_a_separate_track_before_or_after_the_video_ends(long startMs)
+        {
+            var project = RecordingProject(out var screen, out var webcam, out var audio);
+            project.Items.RemoveAll(i => i.Id == webcam.Id || i.Id == audio.Id);
+            project.Tracks.RemoveAll(t => t.Id != screen.TrackId);
+            var session = new EditorSession(project, null, null);
+            Assert.True(session.SplitItemAt(screen.Id, Ms(4_000)));
+            var right = session.Project.Items.Single(i => i.TimelineStartTicks == Ms(4_000));
+            Assert.Equal(Ms(2_000), session.MoveItems(new[] { right.Id }, Ms(2_000)));
+            var gap = session.FindGap(screen.TrackId, Ms(5_000));
+            Assert.True(gap.HasValue);
+            var freezeId = session.FillGapWithFreeze(gap.Value, fromLeft: false);
+            Assert.NotNull(freezeId);
+            var mediaBefore = session.Project.Items
+                .Where(i => i.TrackId == screen.TrackId)
+                .Select(i => (i.Id, i.TimelineStartTicks, i.DurationTicks, ((MediaContent)i.Content).Freeze))
+                .ToArray();
+
+            var box = session.AddTextSquare(Ms(startMs), Ms(2_000), "Read this");
+            Assert.NotNull(box);
+            Assert.NotEqual(screen.TrackId, box.TrackId);
+            Assert.True(session.Project.TrackOf(box).Order > session.Project.TrackOf(screen).Order);
+            Assert.Equal(mediaBefore, session.Project.Items
+                .Where(i => i.TrackId == screen.TrackId)
+                .Select(i => (i.Id, i.TimelineStartTicks, i.DurationTicks, ((MediaContent)i.Content).Freeze)));
+            Assert.True(Assert.IsType<MediaContent>(session.Project.Items.Single(i => i.Id == freezeId).Content).Freeze);
+            Assert.Equal(Ms(startMs), box.TimelineStartTicks);
+
+            session.Undo();
+            Assert.Single(session.Project.Tracks);
+            session.Redo();
+            Assert.Contains(session.Project.Items, i => i.Id == box.Id && i.TrackId == box.TrackId);
+            var second = session.AddTextSquare(Ms(20_000), Ms(1_000), "Next");
+            Assert.Equal(box.TrackId, second.TrackId);
+        }
+
         [Fact]
         public void AddText_defaults_land_on_the_topmost_free_video_track()
         {

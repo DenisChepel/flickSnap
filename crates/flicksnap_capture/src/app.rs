@@ -2143,7 +2143,9 @@ impl ApplicationHandler for App {
                     } else if c == 'm' {
                         cycle.input.cursor_overlay_visible = !cycle.input.cursor_overlay_visible;
                         broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
-                    } else if c == 'x' {
+                    } else if cycle.settings.magnifier_keys.contains(&c) {
+                        // the user's key (Hotkeys → Capture → Magnifier), never one of
+                        // RESERVED_OVERLAY_KEYS, so this arm cannot shadow the ones below
                         cycle.input.loupe_visible = !cycle.input.loupe_visible;
                         broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
                     } else if cycle.input.captured {

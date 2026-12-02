@@ -1,7 +1,10 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace FlickSnap.UI.Controls
 {
@@ -18,6 +21,8 @@ namespace FlickSnap.UI.Controls
             get => GetValue(FadeSizeProperty);
             set => SetValue(FadeSizeProperty, value);
         }
+
+        public bool ScrollOverInputFields { get; set; }
 
         protected override Type StyleKeyOverride => typeof(ScrollViewer);
 
@@ -40,8 +45,31 @@ namespace FlickSnap.UI.Controls
                 GradientStops = _stops,
             };
 
+            AddHandler(PointerWheelChangedEvent, OnInputWheel, RoutingStrategies.Tunnel);
             ScrollChanged += (_, _) => UpdateEdgeFade();
             AttachedToVisualTree += (_, _) => UpdateEdgeFade();
+        }
+
+        private void OnInputWheel(object sender, PointerWheelEventArgs e)
+        {
+            if (!ScrollOverInputFields || e.Source is not Visual source)
+                return;
+
+            for (var visual = source; visual != null && visual != this; visual = visual.GetVisualParent())
+            {
+                if (visual is ComboBox { IsDropDownOpen: true })
+                    return;
+
+                if (visual is not (ScrollableUrsaSpinner or CompactSpinner or ThemedSpinner or ComboBox or Slider))
+                    continue;
+
+                // Match the scroll presenter's wheel step. Handle the event before an editor
+                // can change its value, even when the page is already at the scroll limit.
+                if (double.IsFinite(e.Delta.Y))
+                    SetCurrentValue(OffsetProperty, new Vector(Offset.X, Offset.Y - e.Delta.Y * 50));
+                e.Handled = true;
+                return;
+            }
         }
 
         private void UpdateEdgeFade()

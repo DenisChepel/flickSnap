@@ -186,7 +186,7 @@ namespace FlickSnap.Drawing.Tools
         {
             var width = text.TextLayoutWidth;
             _txtBox.MaxWidth = width;
-            _txtBox.Width = text.BoxWidth > 0 ? width : double.NaN;
+            _txtBox.Width = text.BoxWidth > 0 || text is GraphicTextSquare ? width : double.NaN;
             Canvas.SetLeft(_txtBox, text.Left + text.Padding + TEXTBOX_ALIGN_X);
             Canvas.SetTop(_txtBox, text.Top + text.Padding);
 
@@ -199,13 +199,18 @@ namespace FlickSnap.Drawing.Tools
         {
             var bounds = note.TextRect;
             _txtBox.FontSize = note.FittedFontSize;
+            PlaceEditor(bounds, note);
+        }
+
+        private void PlaceEditor(Rect bounds, GraphicText text)
+        {
             _txtBox.Width = bounds.Width;
             Canvas.SetLeft(_txtBox, bounds.Left);
             Canvas.SetTop(_txtBox, bounds.Top);
 
-            // rotate with the note, around its center (the editor's origin is its top-left)
-            var center = note.CenterOfRotation;
-            _txtBox.RenderTransform = new RotateTransform(note.Angle, center.X - bounds.Left, center.Y - bounds.Top);
+            // Rotate around the graphic's center, with the editor's origin at its top-left.
+            var center = text.CenterOfRotation;
+            _txtBox.RenderTransform = new RotateTransform(text.Angle, center.X - bounds.Left, center.Y - bounds.Top);
         }
 
         public override void AbortOperation(DrawingCanvas canvas)

@@ -19,6 +19,7 @@ using FlickSnap.Drawing.Graphics;
 using FlickSnap.Drawing.History;
 using FlickSnap.Drawing.Rendering;
 using FlickSnap.Drawing.Tools;
+using FlickSnap.Localization;
 using FlickSnap.UI.Helpers;
 
 namespace FlickSnap.Drawing
@@ -141,6 +142,25 @@ namespace FlickSnap.Drawing
         {
             get => GetValue(ArtworkBackgroundProperty);
             set => SetValue(ArtworkBackgroundProperty, value);
+        }
+
+        public static readonly StyledProperty<Color> BorderColorProperty =
+            AvaloniaProperty.Register<DrawingCanvas, Color>(nameof(BorderColor), Colors.White, defaultBindingMode: BindingMode.TwoWay);
+
+        public Color BorderColor
+        {
+            get => GetValue(BorderColorProperty);
+            set => SetValue(BorderColorProperty, value);
+        }
+
+        public static readonly StyledProperty<double> TextBoxPaddingProperty =
+            AvaloniaProperty.Register<DrawingCanvas, double>(nameof(TextBoxPadding), SavedToolSettings.DefaultTextBoxPadding,
+                defaultBindingMode: BindingMode.TwoWay);
+
+        public double TextBoxPadding
+        {
+            get => GetValue(TextBoxPaddingProperty);
+            set => SetValue(TextBoxPaddingProperty, value);
         }
 
         public double LineWidth
@@ -496,6 +516,7 @@ namespace FlickSnap.Drawing
             [ToolType.Highlighter] = (typeof(GraphicHighlighter), Skill.None),
             [ToolType.Text] = (typeof(GraphicText), Skill.AutoFill),
             [ToolType.StickyNote] = (typeof(GraphicStickyNote), Skill.None),
+            [ToolType.TextSquare] = (typeof(GraphicTextSquare), Skill.None),
             [ToolType.Count] = (typeof(GraphicCount), Skill.None),
             [ToolType.Pixelate] = (null, Skill.BlurRadius | Skill.ObscureMode),
             [ToolType.Measure] = (typeof(GraphicMeasure), Skill.None),
@@ -652,6 +673,7 @@ namespace FlickSnap.Drawing
             _toolStore[ToolType.Highlighter] = Desc(ToolType.Highlighter, "Highlighter", new ToolHighlighter());
             _toolStore[ToolType.Text] = Desc(ToolType.Text, "Text", ToolText);
             _toolStore[ToolType.StickyNote] = Desc(ToolType.StickyNote, "Sticky Note", new ToolStickyNote());
+            _toolStore[ToolType.TextSquare] = Desc(ToolType.TextSquare, Loc.T("Editor_TextSquare"), new ToolTextSquare());
             _toolStore[ToolType.Count] = Desc(ToolType.Count, "Step Count", new ToolCount());
             _toolStore[ToolType.Pixelate] = Desc(ToolType.Pixelate, "Pixelate", new ToolPixelate());
             _toolStore[ToolType.Measure] = Desc(ToolType.Measure, "Measure", toolMeasure);
@@ -1496,7 +1518,8 @@ namespace FlickSnap.Drawing
         /// <summary>The skills that make up a graphic's style: everything the property bar edits
         /// except geometry (angle) and per-object state (crop, cursor).</summary>
         private const Skill StyleSkills = Skill.Color | Skill.Fill | Skill.Stroke | Skill.Radius | Skill.DashStyle
-                                          | Skill.Font | Skill.FontFamily | Skill.Scale;
+                                          | Skill.Font | Skill.FontFamily | Skill.Scale | Skill.BorderColor
+                                          | Skill.TextBoxPadding;
 
         /// <summary>One style property: the skill that exposes it, the graphic type that carries
         /// it, its property on that graphic, and the <see cref="SavedToolSettings"/> property new
@@ -1505,6 +1528,8 @@ namespace FlickSnap.Drawing
 
         private static readonly StyleProp[] StyleProps =
         {
+            new(Skill.TextBoxPadding, typeof(GraphicTextSquare), _ => nameof(GraphicTextSquare.TextBoxPadding), nameof(SavedToolSettings.TextBoxPadding)),
+            new(Skill.BorderColor, typeof(GraphicTextSquare), _ => nameof(GraphicTextSquare.BorderColor), nameof(SavedToolSettings.BorderColor)),
             new(Skill.Color, typeof(GraphicBase), g => g.ColorPropertyName, nameof(SavedToolSettings.ObjectColor)),
             new(Skill.Fill, typeof(GraphicText), _ => nameof(GraphicText.ObjectColor), nameof(SavedToolSettings.FillColor)),
             new(Skill.Stroke, typeof(GraphicBase), _ => nameof(GraphicBase.LineWidth), nameof(SavedToolSettings.LineWidth)),
@@ -2020,6 +2045,8 @@ namespace FlickSnap.Drawing
                     AddSettingBinding(Skill.Fill, ObjectFillProperty, nameof(SavedToolSettings.FillColor));
                     AddSettingBinding(Skill.AutoFill, ObjectFillAutoProperty, nameof(SavedToolSettings.AutoFill));
                     AddSettingBinding(Skill.Stroke, LineWidthProperty, nameof(SavedToolSettings.LineWidth));
+                    AddSettingBinding(Skill.TextBoxPadding, TextBoxPaddingProperty, nameof(SavedToolSettings.TextBoxPadding));
+                    AddSettingBinding(Skill.BorderColor, BorderColorProperty, nameof(SavedToolSettings.BorderColor));
                     AddSettingBinding(Skill.Font, TextFontFamilyNameProperty, nameof(SavedToolSettings.FontFamily));
                     AddSettingBinding(Skill.Font, TextFontWeightProperty, nameof(SavedToolSettings.FontWeight));
                     AddSettingBinding(Skill.Font, TextFontStretchProperty, nameof(SavedToolSettings.FontStretch));
@@ -2059,6 +2086,8 @@ namespace FlickSnap.Drawing
                     AddObjectBinding<GraphicBase>(Skill.Color, ObjectColorProperty, x => x.ColorPropertyName);
                     AddObjectBinding<GraphicText>(Skill.Fill, ObjectFillProperty, x => nameof(x.ObjectColor));
                     AddObjectBinding<GraphicBase>(Skill.Stroke, LineWidthProperty, x => nameof(x.LineWidth));
+                    AddObjectBinding<GraphicTextSquare>(Skill.TextBoxPadding, TextBoxPaddingProperty, x => nameof(x.TextBoxPadding));
+                    AddObjectBinding<GraphicTextSquare>(Skill.BorderColor, BorderColorProperty, x => nameof(x.BorderColor));
                     AddObjectBinding<GraphicRectangle>(Skill.Angle, ObjectAngleProperty, x => nameof(x.Angle));
                     AddObjectBinding<GraphicRectangle>(Skill.Radius, CornerRadiusProperty, x => nameof(x.CornerRadius));
                     AddObjectBinding<GraphicBase>(Skill.DashStyle, DashStyleProperty, x => nameof(x.DashStyle));
@@ -2079,7 +2108,7 @@ namespace FlickSnap.Drawing
                     }
 
                     SubjectType = "Selection";
-                    SubjectName = attr?.Name ?? "Unknown";
+                    SubjectName = obj is GraphicTextSquare ? Loc.T("Editor_TextSquare") : attr?.Name ?? "Unknown";
                     SubjectSkill = skills;
                     // only graphics a tool draws: the style menu's actions are about making more
                     // of them look alike, which an image (or a legacy polyline) never is
@@ -2301,6 +2330,22 @@ namespace FlickSnap.Drawing
             // the overlay is pinned 1:1 to the screen
             if (IsOverlayMode)
                 return;
+
+            var modifiers = e.KeyModifiers;
+            if ((modifiers & KeyModifiers.Control) == 0 && (modifiers & (KeyModifiers.Shift | KeyModifiers.Alt)) != 0)
+            {
+                var travel = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
+                if (double.IsFinite(travel))
+                {
+                    var step = travel * 48;
+                    ContentOffset += (modifiers & KeyModifiers.Shift) != 0
+                        ? new Vector(step, 0)
+                        : new Vector(0, step);
+                }
+
+                e.Handled = true;
+                return;
+            }
 
             // decision table #16, revised for issue #68: integer deltas are classic wheel notches
             // (±1 per notch on Windows) and step through the discrete zoom stops. Fractional deltas

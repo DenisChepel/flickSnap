@@ -42,6 +42,7 @@ namespace FlickSnap.UI.Config
                 new HotkeyRow(HotkeyId.CaptureRegion, "Region"),
                 new HotkeyRow(HotkeyId.CaptureFullscreen, "Active Screen"),
                 new HotkeyRow(HotkeyId.CaptureActive, "Active Window"),
+                new HotkeyRow(HotkeyId.CaptureMagnifier, "Magnifier"),
             }),
             // neither name repeats the title, so these two keep their full names
             new HotkeySection("Record & share", new[]

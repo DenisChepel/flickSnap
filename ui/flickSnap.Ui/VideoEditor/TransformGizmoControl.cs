@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using FlickSnap.Drawing;
 using FlickSnap.UI.VideoEditor.Inspector;
+using FlickSnap.VideoSDK.Composition;
 using FlickSnap.VideoSDK.Editing;
 using FlickSnap.VideoSDK.Model;
 using ModelTransform = FlickSnap.VideoSDK.Model.Transform;
@@ -100,8 +101,11 @@ namespace FlickSnap.UI.VideoEditor
         private bool _cropMode;
         private bool _freeResize;
         private bool _freeByContent; // a wallpaper: free-sized whatever _freeResize says
-        private bool _widthOnly;
+        private bool _widthOnly; // bottom-anchored keyboard overlay
+        private bool _isTextBox;
+        private bool SideHandlesOnly => _widthOnly || _isTextBox;
         private bool _readOnly;
+        private bool _moveResizeLocked;
 
         /// <summary>Smallest fraction of the source picture a crop drag can leave on either axis —
         /// stops a handle from crossing its opposite edge (and a 0-sized item from killing the
@@ -249,10 +253,12 @@ namespace FlickSnap.UI.VideoEditor
             if (itemId != Guid.Empty)
             {
                 var current = CurrentItem();
+                _moveResizeLocked = !ItemPlacement.CanMoveResize(_session?.Project, current);
                 _aspect = placed.Aspect;
                 _scaleDenominatorPx = placed.ScaleDenominatorPx;
                 _scaleDenominatorYPx = placed.ScaleDenominatorYPx;
                 _widthOnly = current?.Content is KeyboardContent;
+                _isTextBox = current?.Content is TextContent { Square: not null };
                 _freeByContent = GizmoMath.IsFreeByContent(current);
                 // a bottom-anchored block is drawn upright whatever Transform.Rotation says
                 // (see FrameComposer.DrawKeyboard), so the chrome must not render-rotate away
@@ -264,7 +270,9 @@ namespace FlickSnap.UI.VideoEditor
             else
             {
                 _rotation = 0;
+                _moveResizeLocked = false;
                 _widthOnly = false;
+                _isTextBox = false;
                 _freeByContent = false;
             }
 
@@ -360,7 +368,7 @@ namespace FlickSnap.UI.VideoEditor
 
             // The pad around the item is handle room only — a press in it that missed a handle is
             // outside the item, so it falls through to the preview's hit-test like any other miss.
-            if (handle < 0 && !ItemRect(Bounds.Size).Contains(local))
+            if (handle < 0 && (_moveResizeLocked || !ItemRect(Bounds.Size).Contains(local)))
                 return;
 
             // A body press is only ours while nothing is composed on top of us there: a full-frame
@@ -391,7 +399,7 @@ namespace FlickSnap.UI.VideoEditor
             _pressAspect = _aspect;
             _pressDenominatorPx = _scaleDenominatorPx;
             _pressDenominatorYPx = _scaleDenominatorYPx;
-            _pressIsText = item.Content is TextContent;
+            _pressIsText = item.Content is TextContent { Square: null };
             _pressFontSize = (item.Content as TextContent)?.Size ?? 0;
             _pressScale = transform.Scale;
             _pressScaleY = transform.ScaleY ?? Double.NaN;
@@ -410,7 +418,7 @@ namespace FlickSnap.UI.VideoEditor
                 _drag = DragKind.Rotate;
                 _dragHandle = handle;
             }
-            else if (handle >= 0 && _cropMode && !_widthOnly)
+            else if (handle >= 0 && _cropMode && !SideHandlesOnly)
             {
                 _drag = DragKind.Crop;
                 _dragHandle = handle;
@@ -433,6 +441,9 @@ namespace FlickSnap.UI.VideoEditor
                     HandleRight => new Point(b.Left, b.Center.Y),
                     _ => new Point(b.Center.X, b.Top),
                 };
+                if (_isTextBox)
+                    _resizeAnchor = new Point(_resizeAnchor.X, b.Top);
+
                 _dragRight = handle is HandleTopRight or HandleBottomRight or HandleRight;
                 _dragDown = handle is HandleBottomLeft or HandleBottomRight or HandleBottom;
 
@@ -518,6 +529,13 @@ namespace FlickSnap.UI.VideoEditor
             if (_drag == DragKind.Crop)
             {
                 DragCrop(item, pux, puy);
+                e.Handled = true;
+                return;
+            }
+
+            if (item.Content is TextContent { Square: not null } textBox)
+            {
+                DragTextBoxWidth(item, textBox, pux);
                 e.Handled = true;
                 return;
             }
@@ -721,6 +739,31 @@ namespace FlickSnap.UI.VideoEditor
             GizmoMath.AnchoredCenter(_anchorVis.X, _anchorVis.Y, toAnchorX, toAnchorY,
                 _rotationAtPress, CanvasRect.X, CanvasRect.Y, CanvasRect.Width, CanvasRect.Height);
 
+        private void DragTextBoxWidth(Item item, TextContent text, double pointerX)
+        {
+            var (startX, _) = GizmoMath.RotateAbout(_dragStart.X, _dragStart.Y,
+                _rotationCenter.X, _rotationCenter.Y, -_rotationAtPress);
+            var delta = (pointerX - startX) * (_dragRight ? 1 : -1);
+            var outputHeight = _session.Project.Output?.HeightPx ?? 0;
+            var canvasScale = outputHeight > 0 ? CanvasRect.Height / outputHeight : 1;
+            var scaleX = _pressScale * canvasScale;
+            var scaleY = (Double.IsNaN(_pressScaleY) ? _pressScale : _pressScaleY) * canvasScale;
+            var requestedWidth = Math.Max(1, (_pressItemRect.Width + delta) / scaleX);
+
+            var proposed = (TextContent)text.Clone();
+            proposed.Square = text.Square with { Width = requestedWidth };
+            var (width, height) = FrameComposer.MeasureText(proposed);
+            // Hold the opposite top corner as the height reflows, including on a rotated box.
+            var (x, y) = AnchoredCenter((_dragRight ? -1 : 1) * width * scaleX / 2, -height * scaleY / 2);
+            _session.EditPlacement(item.Id, current =>
+            {
+                ((TextContent)current.Content).Square = proposed.Square with { Width = width };
+                var transform = current.Transform ??= new ModelTransform();
+                transform.X = x;
+                transform.Y = y;
+            }, "gizmo:text-box-width", this);
+        }
+
         /// <summary>
         /// One crop-drag move: the dragged edges' insets follow the pointer, and the scale and
         /// center are compensated so the surviving pixels hold still on screen — the drawn box
@@ -850,12 +893,8 @@ namespace FlickSnap.UI.VideoEditor
         /// The handle positions in this control's coordinates, paired with their Handle* index.
         /// Edge handles are included only when the item has them.
         ///
-        /// <paramref name="widthOnly"/> is a keyboard overlay: its transform anchors the block's
-        /// bottom center rather than its center, and its height is the font's — so it is offered
-        /// the two side handles and nothing else. Every other handle would write a center-derived
-        /// <c>Y</c> (or a <c>ScaleY</c>/<c>Rotation</c> the composer does not read for it) and jump
-        /// the block out from under the pointer; the drag it does get, an anchored horizontal
-        /// resize, writes exactly the wrap-width fraction and center-x the composer draws with.
+        /// A keyboard overlay and a text box both reflow with width, so they get only side
+        /// handles. The text box also keeps its separate rotation handle.
         /// </summary>
         private static (int Index, Point Point)[] HandlePoints(Rect b, bool withEdges, bool widthOnly)
         {
@@ -905,11 +944,14 @@ namespace FlickSnap.UI.VideoEditor
 
             // crop mode always offers all eight handles (every edge is croppable on its own) and
             // parks the rotate handle.
-            foreach (var (index, point) in HandlePoints(b, ShowEdgeHandles, _widthOnly))
+            if (!_moveResizeLocked || _cropMode)
             {
-                if (Math.Abs(local.X - point.X) <= HandleHitSize / 2 &&
-                    Math.Abs(local.Y - point.Y) <= HandleHitSize / 2)
-                    return index;
+                foreach (var (index, point) in HandlePoints(b, ShowEdgeHandles, SideHandlesOnly))
+                {
+                    if (Math.Abs(local.X - point.X) <= HandleHitSize / 2 &&
+                        Math.Abs(local.Y - point.Y) <= HandleHitSize / 2)
+                        return index;
+                }
             }
 
             // …and a bottom-anchored block has no rotation to offer either (the composer draws it
@@ -936,7 +978,7 @@ namespace FlickSnap.UI.VideoEditor
             {
                 HandleRotate => CursorResources.Rotate,
                 >= 0 => ResizeCursor(handle),
-                _ when _readOnly || !ItemRect(Bounds.Size).Contains(local) => ArrowCursor,
+                _ when _readOnly || _moveResizeLocked || !ItemRect(Bounds.Size).Contains(local) => ArrowCursor,
                 _ => IsTopmostAt(parentPoint) ? MoveCursor : ArrowCursor,
             };
         }
@@ -996,7 +1038,7 @@ namespace FlickSnap.UI.VideoEditor
                 // crop mode: a dashed marquee with all eight handles and no rotate affordance —
                 // visually distinct from the solid selection chrome, so the mode is legible at a
                 // glance.
-                if (_owner._cropMode && !_owner._widthOnly)
+                if (_owner._cropMode && !_owner.SideHandlesOnly)
                 {
                     context.DrawRectangle(null,
                         new Pen(accent, 1.5) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) },
@@ -1040,8 +1082,11 @@ namespace FlickSnap.UI.VideoEditor
                 // Edge handles only in free-resize (Unlocked) mode: a ratio-holding item resizes
                 // by its four corners alone. A width-only block gets its two side handles instead
                 // of all of these.
-                foreach (var (_, point) in HandlePoints(bounds, _owner.ShowEdgeHandles, _owner._widthOnly))
-                    PreviewHandles.Draw(context, point, accent);
+                if (!_owner._moveResizeLocked)
+                {
+                    foreach (var (_, point) in HandlePoints(bounds, _owner.ShowEdgeHandles, _owner.SideHandlesOnly))
+                        PreviewHandles.Draw(context, point, accent);
+                }
 
                 // …and no rotate affordance for one either, for the same reason: the composer
                 // draws it upright.

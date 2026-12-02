@@ -12,6 +12,7 @@ using Avalonia.Media;
 using FlickSnap.Config;
 using FlickSnap.Drawing;
 using FlickSnap.Drawing.Graphics;
+using FlickSnap.Localization;
 using FlickSnap.UI.Converters;
 using FlickSnap.UI.Helpers;
 
@@ -37,6 +38,8 @@ namespace FlickSnap.UI.Controls
         CornerRadius,
         DashStyle,
         ObscureMode,
+        BorderColor,
+        TextBoxPadding,
     }
 
     /// <summary>One field of a style: the skill that brings it on, its label, the values it edits
@@ -64,6 +67,8 @@ namespace FlickSnap.UI.Controls
             new(Skill.Stroke, "Stroke", new[] { StyleValue.Stroke }),
             new(Skill.Color, "Color", new[] { StyleValue.Color }),
             new(Skill.Fill, "Fill", new[] { StyleValue.Fill, StyleValue.AutoFill }),
+            new(Skill.BorderColor, Loc.T("Editor_TextSquareBorderColor"), new[] { StyleValue.BorderColor }),
+            new(Skill.TextBoxPadding, Loc.T("Editor_TextBoxPadding"), new[] { StyleValue.TextBoxPadding }),
             new(Skill.Font, "Font", new[] { StyleValue.FontFamily, StyleValue.FontSize, StyleValue.FontStyle, StyleValue.FontWeight, StyleValue.FontStretch }),
             new(Skill.FontFamily, "Font", new[] { StyleValue.FontFamily }),
             new(Skill.Scale, "Scale", new[] { StyleValue.Scale }, BarDefault: 1d),
@@ -92,6 +97,8 @@ namespace FlickSnap.UI.Controls
             [StyleValue.CornerRadius] = nameof(DrawingCanvas.CornerRadius),
             [StyleValue.DashStyle] = nameof(DrawingCanvas.DashStyle),
             [StyleValue.ObscureMode] = nameof(DrawingCanvas.ObscureMode),
+            [StyleValue.TextBoxPadding] = nameof(DrawingCanvas.TextBoxPadding),
+            [StyleValue.BorderColor] = nameof(DrawingCanvas.BorderColor),
         };
 
         /// <summary>Where the values live on a <see cref="SavedToolSettings"/> (no angle: a tool
@@ -112,6 +119,8 @@ namespace FlickSnap.UI.Controls
             [StyleValue.CornerRadius] = nameof(SavedToolSettings.CornerRadius),
             [StyleValue.DashStyle] = nameof(SavedToolSettings.DashStyle),
             [StyleValue.ObscureMode] = nameof(SavedToolSettings.ObscureMode),
+            [StyleValue.TextBoxPadding] = nameof(SavedToolSettings.TextBoxPadding),
+            [StyleValue.BorderColor] = nameof(SavedToolSettings.BorderColor),
         };
 
         private readonly object _source;
@@ -169,6 +178,10 @@ namespace FlickSnap.UI.Controls
                     return Spinner(StyleValue.Stroke, min: 0, max: null, step: 1, suffix: "px");
                 case Skill.Color:
                     return Swatch(StyleValue.Color);
+                case Skill.BorderColor:
+                    return Swatch(StyleValue.BorderColor);
+                case Skill.TextBoxPadding:
+                    return Spinner(StyleValue.TextBoxPadding, min: 0, max: null, step: 1, suffix: "px");
                 case Skill.Fill:
                     return FillEditor();
                 case Skill.Font:

@@ -317,6 +317,21 @@ namespace FlickSnap.VideoSDK.Tests
         // ------------------------------------------------------------------------------- lookups
 
         [Fact]
+        public void Cursor_sampling_matches_video_frames_at_120_fps()
+        {
+            var capture = Parse(
+                Header,
+                """{"type":"frame","t":0,"x":1,"y":0,"c":"arrow"}""",
+                """{"type":"frame","t":8.333,"x":2,"y":0,"c":"arrow"}""",
+                """{"type":"frame","t":16.667,"x":3,"y":0,"c":"arrow"}""",
+                """{"type":"frame","t":25,"x":4,"y":0,"c":"arrow"}""");
+
+            Assert.Equal(1, capture.CursorSampleIndexAt(16.665));
+            Assert.Equal(2, capture.CursorSampleIndexAt(16.6667));
+            Assert.Equal(3, capture.CursorSampleIndexAt(25));
+        }
+
+        [Fact]
         public void FrameAt_returns_the_latest_at_or_before()
         {
             var capture = Parse(

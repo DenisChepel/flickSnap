@@ -101,7 +101,23 @@ pub struct CapturerSettings {
     /// open wherever the OS last left it (standalone runs, and a shell that has
     /// no last save path yet).
     pub save_directory: Option<PathBuf>,
+    /// The letters that toggle the magnifier (lowercase, possibly none).
+    /// Never one of [`RESERVED_OVERLAY_KEYS`]: `--magnifier-keys` drops
+    /// those, so the toggle cannot shadow another of the overlay's keys.
+    pub magnifier_keys: Vec<char>,
 }
+
+/// The magnifier's key when the shell names none (`--magnifier-keys`'s default).
+pub const DEFAULT_MAGNIFIER_KEY: char = 'x';
+
+/// Every letter the overlay already answers to, which the magnifier key may
+/// not take: the capture and OCR strips' accelerators (`panel::model`), the
+/// cursor and debug toggles (M, D) and the pre-capture keys (F monitor, A all
+/// monitors, T tips, Q overlays). Mirrored by hand in the shell's
+/// `CaptureOverlayKeys.Reserved`, which keeps such a key off the Hotkeys page;
+/// `reserved_overlay_keys_cover_every_overlay_letter` pins this list to the
+/// handlers.
+pub const RESERVED_OVERLAY_KEYS: &str = "abcdefhilmoqrstuv";
 
 impl Default for CapturerSettings {
     fn default() -> Self {
@@ -122,6 +138,7 @@ impl Default for CapturerSettings {
             bench_startup: false,
             filename_pattern: DEFAULT_FILENAME_PATTERN.to_string(),
             save_directory: None,
+            magnifier_keys: vec![DEFAULT_MAGNIFIER_KEY],
         }
     }
 }
@@ -277,6 +294,33 @@ pub struct CliArgs {
     /// last left it.
     #[arg(long, value_name = "PATH")]
     pub save_dir: Option<PathBuf>,
+
+    /// The letters that toggle the magnifier, e.g. `x` or `xz` (case does
+    /// not matter), or `none` for no key. Mirrors the shell's Hotkeys page
+    /// (Capture → Magnifier). A letter the overlay already uses (see
+    /// `RESERVED_OVERLAY_KEYS`) or anything but A-Z is dropped rather than
+    /// refused, so a stray value costs the key, never the capture.
+    #[arg(long, value_name = "KEYS", default_value = "x", value_parser = parse_magnifier_keys)]
+    pub magnifier_keys: MagnifierKeys,
+}
+
+/// `--magnifier-keys` parsed: the usable letters, lowercase, in order, each once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MagnifierKeys(pub Vec<char>);
+
+fn parse_magnifier_keys(s: &str) -> Result<MagnifierKeys, String> {
+    let mut keys = Vec::new();
+    if s.eq_ignore_ascii_case("none") {
+        return Ok(MagnifierKeys(keys));
+    }
+    for c in s.chars().map(|c| c.to_ascii_lowercase()) {
+        if c.is_ascii_lowercase() && !RESERVED_OVERLAY_KEYS.contains(c) && !keys.contains(&c) {
+            keys.push(c);
+        } else if !c.is_whitespace() && c != ',' {
+            eprintln!("--magnifier-keys: ignoring '{c}' (not a free letter)");
+        }
+    }
+    Ok(MagnifierKeys(keys))
 }
 
 impl CliArgs {
@@ -305,6 +349,7 @@ impl CliArgs {
             bench_startup: self.bench_startup,
             filename_pattern: self.filename_pattern,
             save_directory: self.save_dir,
+            magnifier_keys: self.magnifier_keys.0,
         }
     }
 }
@@ -531,5 +576,24 @@ mod tests {
 
         let exact = CliArgs::parse_from(["flicksnap_capture", "--accent-color", "#FFFF00", "--no-accent-contrast"]).into_settings();
         assert_eq!(hex(exact.accent_color), [0xFF, 0xFF, 0x00, 0xFF]);
+    }
+
+    #[test]
+    fn magnifier_keys_default_to_x_and_drop_taken_letters() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["flicksnap_capture"];
+            all.extend_from_slice(args);
+            CliArgs::parse_from(all)
+                .into_settings()
+                .magnifier_keys
+        };
+        assert_eq!(parse(&[]), vec!['x']);
+        assert_eq!(parse(&["--magnifier-keys", "Z"]), vec!['z']);
+        assert_eq!(parse(&["--magnifier-keys", "xzx"]), vec!['x', 'z']);
+        assert_eq!(parse(&["--magnifier-keys", "none"]), Vec::<char>::new());
+        // C is COPY, M the cursor toggle, 1 is not a letter: all dropped, the rest kept
+        assert_eq!(parse(&["--magnifier-keys", "cm1g"]), vec!['g']);
+        assert_eq!(CapturerSettings::default().magnifier_keys, vec![DEFAULT_MAGNIFIER_KEY]);
+        assert!(!RESERVED_OVERLAY_KEYS.contains(DEFAULT_MAGNIFIER_KEY));
     }
 }

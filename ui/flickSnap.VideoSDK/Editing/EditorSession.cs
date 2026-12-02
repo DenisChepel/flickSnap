@@ -1331,20 +1331,29 @@ namespace FlickSnap.VideoSDK.Editing
         /// (a fresh row when none is). Returns the live item, or null when the add was rolled
         /// back.</summary>
         public Item AddText(long startTicks, long durationTicks, object origin = null)
+            => AddTextCore(startTicks, durationTicks, square: false, text: "Title", origin);
+
+        /// <summary>Adds a text box above the picture, reusing the frontmost text-only row when
+        /// its span is free.</summary>
+        public Item AddTextSquare(long startTicks, long durationTicks, string text, object origin = null)
+            => AddTextCore(startTicks, durationTicks, square: true, text, origin);
+
+        private Item AddTextCore(long startTicks, long durationTicks, bool square, string text, object origin)
         {
             Item created = null;
-            var committed = Mutate("Add Text", ProjectChangeKind.Structural, null, origin, p =>
+            var committed = Mutate(square ? "Add Text Box" : "Add Text", ProjectChangeKind.Structural, null, origin, p =>
             {
                 created = new Item
                 {
                     Id = Guid.NewGuid(),
-                    TrackId = FindOrCreateFreeVideoTrack(p, startTicks, durationTicks).Id,
+                    TrackId = FindOrCreateFreeVideoTrack(p, startTicks, durationTicks, textOnly: square).Id,
                     TimelineStartTicks = startTicks,
                     DurationTicks = durationTicks,
                     Content = new TextContent
                     {
-                        Text = "Title",
-                        Size = p.Output.HeightPx * 0.08,
+                        Text = text,
+                        Size = p.Output.HeightPx * (square ? 0.045 : 0.08),
+                        Square = square ? new TextSquareStyle() : null,
                         Color = "#FFFFFFFF",
                         Align = TextAlign.Center,
                     },
@@ -2740,7 +2749,8 @@ namespace FlickSnap.VideoSDK.Editing
         /// free row would put the card behind it. Reuse is still the common case — a second card at
         /// a different time lands on the same overlay row rather than stacking up empty ones.</para>
         /// </summary>
-        private static Track FindOrCreateFreeVideoTrack(Project project, long startTicks, long durationTicks)
+        private static Track FindOrCreateFreeVideoTrack(Project project, long startTicks, long durationTicks,
+            bool textOnly = false)
         {
             var end = startTicks + durationTicks;
             var frontmost = project.Tracks.Where(t => t.Kind == TrackKind.Video && !t.Hidden
@@ -2749,9 +2759,15 @@ namespace FlickSnap.VideoSDK.Editing
                                           .ThenByDescending(t => t.Id)
                                           .FirstOrDefault();
 
-            if (frontmost is { GroupId: null, PlacementLocked: false } && !project.Items.Any(i => i.TrackId == frontmost.Id &&
-                    i.TimelineStartTicks < end && startTicks < i.TimelineEndTicks))
-                return frontmost;
+            if (frontmost is { GroupId: null, PlacementLocked: false })
+            {
+                var clips = project.Items.Where(i => i.TrackId == frontmost.Id);
+                // A title on a media row inherits that row's controls and ordering. Keep text
+                // boxes on text rows even when there's space between or after the video clips.
+                if ((!textOnly || (clips.Any() && clips.All(i => i.Content is TextContent)))
+                    && !clips.Any(i => i.TimelineStartTicks < end && startTicks < i.TimelineEndTicks))
+                    return frontmost;
+            }
 
             return InsertVideoTrackOnTop(project, "Overlay");
         }

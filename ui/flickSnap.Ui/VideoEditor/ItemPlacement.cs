@@ -56,6 +56,13 @@ namespace FlickSnap.UI.VideoEditor
     /// </summary>
     internal static class ItemPlacement
     {
+        internal static bool IsVideoClip(Project project, Item item) =>
+            item?.Content is MediaContent && project?.TrackOf(item)?.Kind == TrackKind.Video;
+
+        internal static bool CanMoveResize(Project project, Item item) =>
+            !IsVideoClip(project, item) || project.Items.Any(i => i.Content is BackgroundContent
+                && project.TrackOf(i) is { Hidden: false });
+
         /// <param name="transform">The item's transform — normalized center and width fraction.</param>
         /// <param name="pictureAspect">The drawn picture's height/width (after any crop).</param>
         /// <param name="canvasWidth">Canvas width; for the preview, the letterboxed video rect.</param>

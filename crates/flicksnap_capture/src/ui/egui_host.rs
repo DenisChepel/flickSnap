@@ -312,7 +312,7 @@ impl EguiHosts {
             let overlays = OverlayInputs {
                 overlays_visible: args.input.overlays_visible,
                 area: area::show::inputs(index, &monitor, &ictx),
-                tips: tips::show::inputs(index, &monitor, &ictx),
+                tips: tips::show::inputs(index, &monitor, &ictx).map(|t| t.with_magnifier_keys(&args.settings.magnifier_keys)),
                 notice: notice::show::inputs(index, &monitor, &ictx),
                 scope: scope::show::inputs(index, &monitor, &ictx),
                 ocr: ocr::show::inputs(index, &monitor, &ictx),

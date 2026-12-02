@@ -289,4 +289,49 @@
   <data name="ColorPicker_Opacity" xml:space="preserve">
     <value>Opacity</value>
   </data>
+  <data name="Editor_TextSquare" xml:space="preserve">
+    <value>Text Box</value>
+  </data>
+  <data name="Editor_TextSquarePlaceholder" xml:space="preserve">
+    <value>Text</value>
+  </data>
+  <data name="Editor_TextSquareTip" xml:space="preserve">
+    <value>Click to place a text box. Drag either side handle to change its width. Enter commits the text and Shift+Enter adds a line.</value>
+  </data>
+  <data name="Editor_TextSquareBorderColor" xml:space="preserve">
+    <value>Border color</value>
+  </data>
+  <data name="Editor_TextSquareBorderWidth" xml:space="preserve">
+    <value>Border width</value>
+  </data>
+  <data name="Editor_TextSquareBackground" xml:space="preserve">
+    <value>Background</value>
+  </data>
+  <data name="Editor_TextSquareRadius" xml:space="preserve">
+    <value>Corner radius</value>
+  </data>
+  <data name="Editor_TextBoxPadding" xml:space="preserve">
+    <value>Padding</value>
+  </data>
+  <data name="Video_TextBoxWidth" xml:space="preserve">
+    <value>Box width</value>
+  </data>
+  <data name="Video_TextBoxWidthTip" xml:space="preserve">
+    <value>Use 0 for automatic width, or drag a side handle in the preview.</value>
+  </data>
+  <data name="Video_AddTextSquareTip" xml:space="preserve">
+    <value>Add a text box at the playhead</value>
+  </data>
+  <data name="Video_PreviewFitTip" xml:space="preserve">
+    <value>Reset preview zoom. Fit fills the window, and turning it off caps the starting zoom at 100%. Ctrl+wheel zooms around the pointer.</value>
+  </data>
+  <data name="Video_PreviewActualSizeTip" xml:space="preserve">
+    <value>Show the video at 100%: one video pixel per screen pixel, the way it will look in a player. Hold Space and drag to move around a frame larger than the preview.</value>
+  </data>
+  <data name="Video_FillCanvas" xml:space="preserve">
+    <value>Fill Canvas</value>
+  </data>
+  <data name="Video_MoveResizeNeedsBackground" xml:space="preserve">
+    <value>Add a visible Background track to move or resize the video.</value>
+  </data>
 </root>

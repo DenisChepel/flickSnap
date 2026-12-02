@@ -34,6 +34,24 @@ namespace FlickSnap.Config
 
     public class SavedToolSettings : SimpleNotifyObject
     {
+        public const double DefaultTextBoxPadding = 10;
+
+        private double _textBoxPadding = DefaultTextBoxPadding;
+
+        public double TextBoxPadding
+        {
+            get => _textBoxPadding;
+            set => Set(ref _textBoxPadding, value);
+        }
+
+        private Color _borderColor = Colors.White;
+
+        public Color BorderColor
+        {
+            get => _borderColor;
+            set => Set(ref _borderColor, value);
+        }
+
         public Color ObjectColor
         {
             get => _objectColor ?? Colors.Red;
@@ -146,6 +164,14 @@ namespace FlickSnap.Config
             if (tool == ToolType.Rectangle)
                 settings._cornerRadius = DefaultRectangleCornerRadius;
 
+            if (tool == ToolType.TextSquare)
+            {
+                settings._objectColor = Colors.White;
+                settings._fillColor = Color.FromRgb(0x25, 0x39, 0x55);
+                settings._lineWidth = 0;
+                settings._fontSize = 24;
+            }
+
             if (tool == ToolType.Count)
             {
                 settings._fontFamily = EditorFonts.Numeric;
@@ -186,6 +212,8 @@ namespace FlickSnap.Config
             FillColor = d.FillColor;
             AutoFill = d.AutoFill;
             Scale = d.Scale;
+            TextBoxPadding = d.TextBoxPadding;
+            BorderColor = d.BorderColor;
         }
 
         /// <summary>A detached copy (no PropertyChanged subscribers carried over), keeping which
@@ -206,6 +234,8 @@ namespace FlickSnap.Config
             _scale = _scale,
             _fillColor = _fillColor,
             _autoFill = _autoFill,
+            _textBoxPadding = _textBoxPadding,
+            _borderColor = _borderColor,
         };
 
         private FontStretch? _fontStretch;

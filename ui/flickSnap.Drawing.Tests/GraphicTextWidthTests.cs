@@ -45,6 +45,35 @@ public class GraphicTextWidthTests
         }
     }
 
+    [AvaloniaFact]
+    public void Text_box_caps_automatic_width_reflows_on_drag_and_preserves_the_longest_word()
+    {
+        SettingsRoot.Current ??= new SettingsRoot();
+        var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
+        const string longest = "uninterrupted";
+        var box = new GraphicTextSquare(canvas, new Point(20, 30))
+        {
+            Body = string.Join(' ', Enumerable.Repeat($"one {longest} two", 30)),
+        };
+        var singleWord = new GraphicTextSquare(canvas, new Point()) { Body = longest };
+        Assert.Equal(10, box.TextBoxPadding);
+        Assert.Equal(900, box.Right - box.Left, 6);
+        var wrappedHeight = box.Bottom - box.Top;
+
+        box.MoveHandleTo(new Point(box.Left + 1200, box.Top), 3);
+        Assert.Equal(1200, box.Right - box.Left, 6);
+        Assert.True(box.Bottom - box.Top < wrappedHeight);
+
+        var right = box.Right;
+        box.MoveHandleTo(new Point(right - 1, box.Top), 2);
+        Assert.Equal(right, box.Right, 6);
+        Assert.Equal(singleWord.Right - singleWord.Left, box.Right - box.Left, 6);
+        var height = box.Bottom - box.Top;
+        box.Body = longest;
+        Assert.Equal(singleWord.Bottom - singleWord.Top, box.Bottom - box.Top, 6);
+        Assert.True(box.Bottom - box.Top < height);
+    }
+
     [AvaloniaTheory]
     [InlineData(2)]
     [InlineData(3)]

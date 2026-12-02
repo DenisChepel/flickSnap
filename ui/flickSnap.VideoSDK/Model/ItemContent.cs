@@ -111,6 +111,32 @@ public enum TextAlign
     Right,
 }
 
+/// <summary>Layout and styling for a text box, in output pixels. The Square JSON property
+/// keeps its original name so saved boxes retain their styles.</summary>
+public sealed record TextSquareStyle
+{
+    public const string DefaultBackgroundColor = "#FF253955";
+    public const string DefaultBorderColor = "#FFFFFFFF";
+
+    public const double MaxBorderWidth = 2000;
+    public const double MaxCornerRadius = 2000;
+
+    public const double DefaultPadding = 10;
+    public const double AutomaticMaxWidth = 900;
+
+    /// <summary>Outer width including padding and border. Zero sizes to the text.</summary>
+    public double Width { get; init; }
+    public double Padding { get; init; }
+
+    [JsonConstructor]
+    public TextSquareStyle(double padding = DefaultPadding) => Padding = padding;
+
+    public string BackgroundColor { get; init; } = DefaultBackgroundColor;
+    public string BorderColor { get; init; } = DefaultBorderColor;
+    public double BorderWidth { get; init; }
+    public double CornerRadius { get; init; }
+}
+
 /// <summary>A text card / caption. Colors are <c>#AARRGGBB</c> strings.</summary>
 public sealed class TextContent : ItemContent
 {
@@ -126,6 +152,9 @@ public sealed class TextContent : ItemContent
 
     public TextAlign Align { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextSquareStyle Square { get; set; }
+
     public override ItemContent Clone() => new TextContent
     {
         Text = Text,
@@ -133,6 +162,7 @@ public sealed class TextContent : ItemContent
         Size = Size,
         Color = Color,
         Align = Align,
+        Square = Square,
     };
 }
 

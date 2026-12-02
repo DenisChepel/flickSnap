@@ -30,6 +30,7 @@ using FlickSnap.Config;
 using FlickSnap.Drawing;
 using FlickSnap.Drawing.Graphics;
 using FlickSnap.PlatformUtil;
+using FlickSnap.Localization;
 using FlickSnap.UI.Config;
 using FlickSnap.UI.Controls;
 using FlickSnap.UI.Helpers;
@@ -824,6 +825,8 @@ namespace FlickSnap.UI
                 Description = "Click to drop the next numbered step. Drag before letting go to pull an arrow out of it." },
             new ToolRegistryEntry { Tool = ToolType.Text, DisplayName = "Text", Shortcut = Key.T, IconKey = "IconToolText", DemoName = "text",
                 Description = "Click where the text should go, then type. Enter commits and Shift+Enter starts a new line." },
+            new ToolRegistryEntry { Tool = ToolType.TextSquare, DisplayName = Loc.T("Editor_TextSquare"), Shortcut = Key.Q, IconKey = "IconToolTextSquare",
+                Description = Loc.T("Editor_TextSquareTip") },
             new ToolRegistryEntry { Tool = ToolType.StickyNote, DisplayName = "Sticky Note", Shortcut = Key.N, IconKey = "IconToolStickyNote", DemoName = "note",
                 Description = "Click to stick a note, then type into it. Enter commits and Shift+Enter adds a line." },
             new ToolRegistryEntry { Tool = ToolType.Pixelate, DisplayName = "Obscure", Shortcut = Key.O, IconKey = "IconToolPixelate", DemoName = "obscure",
@@ -1081,7 +1084,7 @@ namespace FlickSnap.UI
                     Shortcut = ShortcutLabel(entry.Shortcut),
                     Description = entry.Description,
                     Bullets = entry.Bullets,
-                    DemoSource = ToolTipCard.DemoUri("ToolTips", "tool-" + entry.DemoName),
+                    DemoSource = entry.DemoName == null ? null : ToolTipCard.DemoUri("ToolTips", "tool-" + entry.DemoName),
                 },
             });
 

@@ -97,7 +97,7 @@ namespace FlickSnap.UI.Config
             // group keeps its gap at the bottom and the right edge never runs under the scrollbar.
             content.Margin = new Thickness(0, 0, 16, 16);
 
-            return new FadeEdgeScrollViewer { Content = content };
+            return new FadeEdgeScrollViewer { Content = content, ScrollOverInputFields = true };
         }
 
         /// <summary>All rows of this object in declaration order, with [FlattenSettingsObject]

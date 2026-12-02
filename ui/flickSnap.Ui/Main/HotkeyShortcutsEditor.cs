@@ -196,7 +196,7 @@ namespace FlickSnap.UI.Config
 
         private GestureField NewField()
         {
-            var field = new GestureField(_actionName, _entry.IsLocal);
+            var field = new GestureField(_actionName, _entry.Scope);
             field.EditRequested += OnFieldEditRequested;
             field.RemoveRequested += OnFieldRemoveRequested;
             field.ListeningEnded += OnFieldListeningEnded;

@@ -714,6 +714,29 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
+        public void Narrowing_a_fitted_view_keeps_the_entire_timeline_visible()
+        {
+            const long duration = 331_000_036;
+            var viewport = MakeViewport(duration, 616);
+            viewport.ZoomToFit();
+
+            viewport.SetViewportWidth(604);
+            Assert.Equal(duration, viewport.VisibleTicks);
+            Assert.Equal(604, viewport.TickToX(duration), 6);
+            Assert.Equal(0, TimelineViewMath.MaxScrollTicks(viewport.TicksPerPixel, duration, 604));
+            Assert.Equal(0, viewport.ScrollTicks);
+        }
+
+        [Fact]
+        public void Fitted_zoom_has_no_scroll_from_sub_tick_rounding()
+        {
+            const long duration = 331_000_036;
+            const double width = 604;
+            var zoom = TimelineViewMath.FitTicksPerPixel(duration, width);
+            Assert.Equal(0, TimelineViewMath.MaxScrollTicks(zoom, duration, width));
+        }
+
+        [Fact]
         public void Viewport_widening_pulls_a_fitted_zoom_in_so_the_project_still_fills_it()
         {
             // zoomed all the way out, the project exactly fills the viewport. Widening the window

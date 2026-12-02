@@ -2,7 +2,9 @@
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using FlickSnap.VideoSDK.Composition;
@@ -53,6 +55,14 @@ namespace FlickSnap.UI.VideoEditor
         private bool _sawFirstFrame;
 
         private readonly PreviewSurface _surface;
+        private double _previewZoom = 1;
+        private Point _zoomAnchorInFrame;
+        private Point _zoomAnchorInView;
+        private Vector _previewPan;
+        private static readonly Cursor PanCursor = new Cursor(StandardCursorType.SizeAll);
+        private IDisposable[] _panCursors;
+        private IPointer _panPointer;
+        private Point _panPosition;
 
         static VideoPreviewControl()
         {
@@ -84,9 +94,11 @@ namespace FlickSnap.UI.VideoEditor
             Children.Add(Gizmo);
             Children.Add(ZoomFocus);
             Children.Add(ShapeHandles); // on top: its handles may sit past the video rect's edge
-            Children.Add(CropDraw);     // over everything: while it is up it owns every press
+            Children.Add(CropDraw);
+            AddHandler(PointerPressedEvent, BeginSpacePan, RoutingStrategies.Tunnel);
 
             PointerPressed += OnCanvasPressed;
+            AddHandler(PointerWheelChangedEvent, OnPreviewWheel, RoutingStrategies.Tunnel);
         }
 
         /// <summary>Poster/loading image shown until the first decoded frame lands.</summary>
@@ -142,12 +154,9 @@ namespace FlickSnap.UI.VideoEditor
             AvaloniaProperty.Register<VideoPreviewControl, bool>(nameof(FitToWindow), false);
 
         /// <summary>
-        /// True letterboxes the frame into whatever room the preview has, magnifying a small video
-        /// past 100% to fill it. False (the default) caps the picture at 100% — one video pixel per
-        /// device pixel — but still shrinks it when the window is too small to show the frame whole,
-        /// so the picture is never cropped either way. Off by default because a magnified screen
-        /// recording is sampled bilinearly and its text always reads soft, which users take for a
-        /// pipeline fault; at 100% the preview shows exactly the pixels the render will produce.
+        /// Sets the baseline for preview zoom and clears manual zoom when toggled. Fit fills
+        /// the padded preview while preserving aspect ratio. With Fit off, the baseline also
+        /// caps magnification at 100% so a small recording can be shown at its native resolution.
         /// </summary>
         public bool FitToWindow
         {
@@ -155,12 +164,22 @@ namespace FlickSnap.UI.VideoEditor
             set => SetValue(FitToWindowProperty, value);
         }
 
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+            if (change.Property == FitToWindowProperty)
+            {
+                _previewZoom = 1;
+                _previewPan = default;
+            }
+        }
+
         /// <summary>Device pixels per video pixel as of the last arrange — 1.0 is 100%. Zero until
         /// the frame size is known. Changes raise <see cref="ZoomChanged"/>.</summary>
         public double ZoomScale { get; private set; }
 
         /// <summary>Raised (off the layout pass) when <see cref="ZoomScale"/> changes, so the top
-        /// bar's readout can follow a resize, a Fit toggle or an output-resolution change.</summary>
+        /// bar's readout can follow wheel zoom, resize, Fit or an output-resolution change.</summary>
         public event EventHandler ZoomChanged;
 
         /// <summary>
@@ -328,6 +347,125 @@ namespace FlickSnap.UI.VideoEditor
 
         private void Session_SelectionChanged(object sender, EventArgs e) => InvalidateArrange();
 
+        internal void SetSpacePanMode(bool active)
+        {
+            if (active == (_panCursors != null))
+                return;
+
+            if (active)
+            {
+                // Change the cursor of the existing hit target. A new overlay would only
+                // become the active target when Avalonia next processes pointer movement.
+                _panCursors = new[]
+                {
+                    SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                    Gizmo.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                    ZoomFocus.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                    ShapeHandles.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                    CropDraw.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                };
+                return;
+            }
+
+            EndSpacePan();
+            foreach (var cursor in _panCursors)
+                cursor.Dispose();
+            _panCursors = null;
+        }
+
+        private void BeginSpacePan(object sender, PointerPressedEventArgs e)
+        {
+            if (_panCursors == null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+
+            e.Handled = true;
+            if (_panPointer != null || _session?.IsGestureActive == true
+                || _videoPixelSize.Width <= 0 || _videoPixelSize.Height <= 0)
+                return;
+
+            _panPointer = e.Pointer;
+            _panPosition = e.GetPosition(this);
+            _panPointer.Capture(this);
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+            if (e.Pointer != _panPointer)
+                return;
+
+            var position = e.GetPosition(this);
+            PanPreview(position - _panPosition, allowLetterbox: true);
+            _panPosition = position;
+            e.Handled = true;
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            base.OnPointerReleased(e);
+            if (e.Pointer == _panPointer && e.InitialPressMouseButton == MouseButton.Left)
+            {
+                EndSpacePan();
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            if (e.Pointer == _panPointer)
+                _panPointer = null;
+        }
+
+        private void EndSpacePan()
+        {
+            var pointer = _panPointer;
+            _panPointer = null;
+            if (pointer?.Captured == this)
+                pointer.Capture(null);
+        }
+
+        private void OnPreviewWheel(object sender, PointerWheelEventArgs e)
+        {
+            var zooming = (e.KeyModifiers & KeyModifiers.Control) != 0;
+            var horizontal = (e.KeyModifiers & KeyModifiers.Shift) != 0;
+            var vertical = (e.KeyModifiers & KeyModifiers.Alt) != 0;
+            var delta = !zooming && e.Delta.Y == 0 ? e.Delta.X : e.Delta.Y;
+            if ((!zooming && !horizontal && !vertical) || delta == 0 || !double.IsFinite(delta)
+                || _videoPixelSize.Width <= 0 || _videoPixelSize.Height <= 0
+                || Bounds.Width <= 0 || Bounds.Height <= 0)
+                return;
+
+            e.Handled = true;
+            if (_session?.IsGestureActive == true || e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+
+            if (!zooming)
+            {
+                var step = delta * 48;
+                PanPreview(horizontal ? new Vector(step, 0) : new Vector(0, step), allowLetterbox: false);
+                return;
+            }
+
+            // Use the pending view, too, when several wheel events arrive before arrange.
+            var current = ComputeVideoRect(Bounds.Size, out _);
+            var zoom = Math.Clamp(_previewZoom * Math.Pow(1.25, delta), 0.25, 8);
+            if (Math.Abs(zoom - 1) < 1e-9)
+                zoom = 1;
+            if (zoom == _previewZoom)
+                return;
+
+            var mouse = e.GetPosition(this);
+            var anchorX = Math.Clamp(mouse.X, current.Left, current.Right);
+            var anchorY = Math.Clamp(mouse.Y, current.Top, current.Bottom);
+            _zoomAnchorInView = new Point(anchorX, anchorY);
+            _zoomAnchorInFrame = new Point((anchorX - current.Left) / current.Width,
+                (anchorY - current.Top) / current.Height);
+            _previewZoom = zoom;
+            _previewPan = default;
+            InvalidateArrange();
+        }
+
         /// <summary>Click-to-select: a press reaches the panel when the gizmo did not claim it —
         /// either it landed outside the gizmo, or the gizmo declined it because another item is
         /// composed over it there (a full-frame selection must not swallow a click aimed at an
@@ -405,6 +543,7 @@ namespace FlickSnap.UI.VideoEditor
                 _player = null;
             }
 
+            SetSpacePanMode(false);
             Session = null;
 
             // drops the control's reference; the last draw operation Avalonia disposes releases
@@ -427,7 +566,8 @@ namespace FlickSnap.UI.VideoEditor
             var full = new Rect(finalSize);
             _surface.Arrange(full);
 
-            var videoRect = ComputeVideoRect(finalSize);
+            var videoRect = ComputeVideoRect(finalSize, out var zoom);
+            SetZoomScale(zoom);
 
             // the poster is the recording's own first frame, so it goes exactly where the composed
             // picture will — including the letterbox gap, or it would jump on the first frame.
@@ -463,22 +603,48 @@ namespace FlickSnap.UI.VideoEditor
         private const double LetterboxPadding = 12;
 
         /// <summary>Stretch.Uniform of the video frame into the control bounds, centered — capped at
-        /// 100% when <see cref="FitToWindow"/> is off. Also publishes <see cref="ZoomScale"/>: the
+        /// 100% by default when <see cref="FitToWindow"/> is off. It returns the scale in device pixels: the
         /// cap is expressed in device pixels, so 100% means one video pixel per device pixel on a
         /// scaled display too, not one per DIP.</summary>
-        private Rect ComputeVideoRect(Size finalSize)
+        private Rect ComputeVideoRect(Size finalSize, out double zoom)
         {
             if (_videoPixelSize.Width <= 0 || _videoPixelSize.Height <= 0 ||
                 finalSize.Width <= 0 || finalSize.Height <= 0)
             {
-                SetZoomScale(0);
+                zoom = 0;
                 return new Rect(finalSize);
             }
 
-            var renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-            if (renderScaling <= 0)
-                renderScaling = 1.0;
+            var renderScaling = RenderScalingOrOne();
+            var scale = BaselineScale(finalSize, renderScaling) * _previewZoom;
+            zoom = scale * renderScaling;
 
+            var w = _videoPixelSize.Width * scale;
+            var h = _videoPixelSize.Height * scale;
+
+            // Snapped to whole device pixels: the picture is sampled bilinearly, so an origin at a
+            // half pixel (any odd panel-minus-video gap) averages every neighbouring pixel pair
+            // and blurs the whole frame — at 100% too. Rounding in device pixels rather than DIPs
+            // keeps the snap exact on a scaled display; the size is snapped the same way so the
+            // draw operation's compose size and scale factor stay integral.
+            var x = PlacePreviewAxis(finalSize.Width, w, _zoomAnchorInView.X, _zoomAnchorInFrame.X, _previewPan.X);
+            var y = PlacePreviewAxis(finalSize.Height, h, _zoomAnchorInView.Y, _zoomAnchorInFrame.Y, _previewPan.Y);
+            w = Math.Max(1.0 / renderScaling, SnapToDevicePixels(w, renderScaling));
+            h = Math.Max(1.0 / renderScaling, SnapToDevicePixels(h, renderScaling));
+
+            return new Rect(SnapToDevicePixels(x, renderScaling), SnapToDevicePixels(y, renderScaling), w, h);
+        }
+
+        private double RenderScalingOrOne()
+        {
+            var renderScaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+            return renderScaling > 0 ? renderScaling : 1.0;
+        }
+
+        /// <summary>DIPs per video pixel before the user's own zoom: the frame fitted into the
+        /// padded box, capped at 100% unless <see cref="FitToWindow"/> is on.</summary>
+        private double BaselineScale(Size finalSize, double renderScaling)
+        {
             // the fit is computed against the padded box, but the result is still centered in the
             // full bounds — a preview area too small to hold the gap keeps the picture rather than
             // collapsing it to nothing.
@@ -491,24 +657,70 @@ namespace FlickSnap.UI.VideoEditor
 
             if (!FitToWindow)
                 scale = Math.Min(scale, 1.0 / renderScaling);
-
-            SetZoomScale(scale * renderScaling);
-
-            var w = _videoPixelSize.Width * scale;
-            var h = _videoPixelSize.Height * scale;
-
-            // Snapped to whole device pixels: the picture is sampled bilinearly, so an origin at a
-            // half pixel (any odd panel-minus-video gap) averages every neighbouring pixel pair
-            // and blurs the whole frame — at 100% too. Rounding in device pixels rather than DIPs
-            // keeps the snap exact on a scaled display; the size is snapped the same way so the
-            // draw operation's compose size and scale factor stay integral.
-            double x = SnapToDevicePixels((finalSize.Width - w) / 2, renderScaling);
-            double y = SnapToDevicePixels((finalSize.Height - h) / 2, renderScaling);
-            w = Math.Max(1.0 / renderScaling, SnapToDevicePixels(w, renderScaling));
-            h = Math.Max(1.0 / renderScaling, SnapToDevicePixels(h, renderScaling));
-
-            return new Rect(x, y, w, h);
+            return scale;
         }
+
+        /// <summary>Shows the frame at exactly 100% — one video pixel per device pixel, the only
+        /// zoom at which the preview resamples nothing — centered; a frame larger than the preview
+        /// overflows it and pans as at any other zoom. A no-op until the frame size is known.</summary>
+        public void ShowActualSize()
+        {
+            if (_videoPixelSize.Width <= 0 || _videoPixelSize.Height <= 0
+                || Bounds.Width <= 0 || Bounds.Height <= 0)
+                return;
+
+            var renderScaling = RenderScalingOrOne();
+            var zoom = 1.0 / renderScaling / BaselineScale(Bounds.Size, renderScaling);
+            if (!double.IsFinite(zoom) || zoom <= 0)
+                return;
+            if (Math.Abs(zoom - 1) < 1e-9)
+                zoom = 1;
+
+            _zoomAnchorInView = new Point(Bounds.Width / 2, Bounds.Height / 2);
+            _zoomAnchorInFrame = new Point(0.5, 0.5);
+            _previewZoom = zoom;
+            _previewPan = default;
+            InvalidateArrange();
+        }
+
+        private double PlacePreviewAxis(double viewportSize, double frameSize, double anchor, double frameFraction, double pan)
+        {
+            var freeSpace = viewportSize - frameSize;
+            var origin = _previewZoom == 1
+                ? freeSpace / 2
+                : ClampPreviewOrigin(anchor - frameFraction * frameSize, freeSpace);
+            return ClampHandPan(origin + pan, viewportSize, frameSize);
+        }
+
+        private void PanPreview(Vector delta, bool allowLetterbox)
+        {
+            var current = ComputeVideoRect(Bounds.Size, out _);
+            var x = delta.X == 0 ? current.X : PlacePannedAxis(current.X, delta.X, Bounds.Width, current.Width, allowLetterbox);
+            var y = delta.Y == 0 ? current.Y : PlacePannedAxis(current.Y, delta.Y, Bounds.Height, current.Height, allowLetterbox);
+            _previewPan += new Point(x, y) - current.Position;
+            InvalidateArrange();
+        }
+
+        private static double PlacePannedAxis(double origin, double delta, double viewport, double frame, bool allowLetterbox)
+        {
+            if (allowLetterbox)
+                return ClampHandPan(origin + delta, viewport, frame);
+
+            // Once hand-panned into the letterbox, wheel scroll can return toward the usual
+            // edges without snapping the frame back on the first notch.
+            var freeSpace = viewport - frame;
+            return Math.Clamp(origin + delta, Math.Min(origin, Math.Min(0, freeSpace)),
+                Math.Max(origin, Math.Max(0, freeSpace)));
+        }
+
+        private static double ClampHandPan(double origin, double viewport, double frame)
+        {
+            var visible = Math.Min(24, Math.Min(viewport, frame));
+            return Math.Clamp(origin, visible - frame, viewport - visible);
+        }
+
+        private static double ClampPreviewOrigin(double origin, double freeSpace) =>
+            Math.Clamp(origin, Math.Min(0, freeSpace), Math.Max(0, freeSpace));
 
         /// <summary>Rounds a DIP length to the nearest whole device pixel at
         /// <paramref name="renderScaling"/> device pixels per DIP.</summary>

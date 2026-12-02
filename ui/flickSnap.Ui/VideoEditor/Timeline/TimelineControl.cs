@@ -23,11 +23,11 @@ namespace FlickSnap.UI.VideoEditor.Timeline
     /// <b>virtual</b> horizontal axis (a <see cref="TimelineViewport"/> — there is no
     /// million-pixel control).
     ///
-    /// The rows never scroll vertically: every row is always in view, and the control is as tall
-    /// as its rows. When they would crowd the preview, video rows drop to the audio row's height
-    /// (<see cref="SharedHeight"/>, <see cref="TimelineRowLayout.ShouldCompact"/>).
+    /// The headers and clip rows share a vertical viewport for up to ten rows. In shorter
+    /// windows, the viewport stays within the timeline's share of the height
+    /// (<see cref="SharedHeight"/>), and video rows can compact to the audio row's height.
     ///
-    /// Wheel gestures are tunnel-handled here. What each one means is per-platform and lives in
+    /// A plain vertical wheel over overflowing rows scrolls them. Other gestures are interpreted by
     /// <see cref="TimelineScrollInput"/>: on Windows plain (and Ctrl) wheel = anchored zoom around
     /// the pointer, Shift+wheel = horizontal scroll; on macOS a two-finger scroll takes its meaning
     /// from the axis it moved along — up/down zooms around the pointer like the Windows wheel,
@@ -55,6 +55,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
         private readonly TimelineSurface _surface;
         private readonly TrackHeaderPanel _headers;
         private readonly ScrollBar _hscroll;
+        private readonly ScrollBar _vscroll;
         private readonly Border _corner;
         private readonly ToolButton _snap;
         private readonly ToolButton _split;
@@ -62,6 +63,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
         private readonly ToolButton _resetZoom;
         private readonly Border _spacer;
         private readonly Border _scrollHost;
+        private readonly ScrollViewer _rowScroll;
 
         /// <summary>Holds a two-finger gesture to one axis for its whole length — see
         /// <see cref="TimelineScrollAxisLatch"/>. Per-control rather than static: two timelines are
@@ -159,6 +161,14 @@ namespace FlickSnap.UI.VideoEditor.Timeline
                 thumbSize is double thumb)
                 _hscroll.Resources["ScrollBarThumbThickness"] = thumb + 2;
 
+            _vscroll = new ScrollBar
+            {
+                Orientation = Orientation.Vertical,
+                AllowAutoHide = false,
+                Focusable = false,
+                IsVisible = false,
+            };
+
             var scrollContent = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions($"{HeaderWidth},*"),
@@ -168,12 +178,23 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             scrollContent.Children.Add(_headers);
             scrollContent.Children.Add(_surface);
 
-            _scrollHost = new Border { Child = scrollContent };
+            _rowScroll = new ScrollViewer
+            {
+                Content = scrollContent,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                IsScrollChainingEnabled = false,
+                Focusable = false,
+            };
+            _scrollHost = new Border { Child = _rowScroll };
 
             var grid = new Grid
             {
                 RowDefinitions = new RowDefinitions("Auto,*,Auto"),
-                ColumnDefinitions = new ColumnDefinitions($"{HeaderWidth},*"),
+                // The scrollbar has its own gutter. Keep it off the clips and use the same
+                // time column for the ruler, clips and horizontal scrollbar.
+                ColumnDefinitions = new ColumnDefinitions($"{HeaderWidth},*,Auto"),
             };
             Grid.SetRow(_corner, 0);
             Grid.SetColumn(_corner, 0);
@@ -182,6 +203,8 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             Grid.SetRow(_scrollHost, 1);
             Grid.SetColumn(_scrollHost, 0);
             Grid.SetColumnSpan(_scrollHost, 2);
+            Grid.SetRow(_vscroll, 1);
+            Grid.SetColumn(_vscroll, 2);
             Grid.SetRow(_spacer, 2);
             Grid.SetColumn(_spacer, 0);
             Grid.SetRow(_hscroll, 2);
@@ -189,6 +212,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             grid.Children.Add(_corner);
             grid.Children.Add(_ruler);
             grid.Children.Add(_scrollHost);
+            grid.Children.Add(_vscroll);
             grid.Children.Add(_spacer);
             grid.Children.Add(_hscroll);
             Child = grid;
@@ -199,6 +223,8 @@ namespace FlickSnap.UI.VideoEditor.Timeline
 
             _viewport.Changed += Viewport_Changed;
             _hscroll.Scroll += HorizontalScrollBar_Scroll;
+            _rowScroll.ScrollChanged += (_, _) => SyncVerticalScrollBar();
+            _vscroll.Scroll += (_, e) => _rowScroll.Offset = new Vector(0, e.NewValue);
 
             _ruler.HoverTicksChanged += (_, ticks) => _surface.HoverTicks = ticks;
             _ruler.ScrubStarted += Child_ScrubStarted;
@@ -225,7 +251,12 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             _hscroll.PropertyChanged += (_, e) =>
             {
                 if (e.Property == IsVisibleProperty)
-                    UpdateCompactRows();
+                    UpdateRowLayout();
+            };
+            _hscroll.SizeChanged += (_, e) =>
+            {
+                if (e.PreviousSize.Height != e.NewSize.Height)
+                    UpdateRowLayout();
             };
 
             RefreshChrome();
@@ -279,13 +310,14 @@ namespace FlickSnap.UI.VideoEditor.Timeline
 
                 _surface.Session = value;
                 _headers.SetSession(value);
+                _rowScroll.Offset = default;
                 _viewport.SetDuration(ReachTicks);
                 UpdateWarp();
 
                 // a new project opens at the default scale, not fitted: one second is always the
                 // same width, whatever the length of the recording or the size of the window.
                 _viewport.ResetZoom();
-                UpdateCompactRows();
+                UpdateRowLayout();
             }
         }
 
@@ -313,7 +345,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
 
         /// <summary>
         /// The height the preview and this timeline split between them, which the window sets as it
-        /// lays itself out. It is what decides whether video rows compact
+        /// lays itself out. It limits the row viewport and decides whether video rows compact
         /// (<see cref="TimelineRowLayout.ShouldCompact"/>); 0 until the window has a size.
         /// </summary>
         public double SharedHeight
@@ -324,7 +356,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
                 if (_sharedHeight == value)
                     return;
                 _sharedHeight = value;
-                UpdateCompactRows();
+                UpdateRowLayout();
             }
         }
 
@@ -336,20 +368,17 @@ namespace FlickSnap.UI.VideoEditor.Timeline
         /// <summary>Compacts the video rows, or lets them back to full height, for the current rows
         /// and <see cref="SharedHeight"/>. Judged from the full-height layout, so the answer does not
         /// depend on the mode it is deciding.</summary>
-        private void UpdateCompactRows()
+        private void UpdateRowLayout()
         {
             var project = _session?.Project;
-            var compact = false;
-            if (project != null)
-            {
-                var chrome = TimelineRuler.RulerHeight + (_hscroll.IsVisible ? _hscroll.Bounds.Height : 0);
-                var full = chrome + TimelineRowLayout.TotalHeight(TimelineRowLayout.Build(project));
-                var small = chrome + TimelineRowLayout.TotalHeight(TimelineRowLayout.Build(project, compact: true));
-                compact = TimelineRowLayout.ShouldCompact(full, small, _sharedHeight);
-            }
+            var chrome = TimelineRuler.RulerHeight + (_hscroll.IsVisible ? _hscroll.Bounds.Height : 0);
+            var full = TimelineRowLayout.VisibleRowsHeight(TimelineRowLayout.Build(project));
+            var small = TimelineRowLayout.VisibleRowsHeight(TimelineRowLayout.Build(project, compact: true));
+            var compact = TimelineRowLayout.ShouldCompact(chrome + full, chrome + small, _sharedHeight);
 
             _surface.CompactRows = compact;
             _headers.CompactRows = compact;
+            _scrollHost.MaxHeight = TimelineRowLayout.RowsViewportHeight(compact ? small : full, chrome, _sharedHeight);
         }
 
         /// <summary>When true the view scrolls to keep the playhead comfortably visible as
@@ -423,6 +452,22 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             _viewport.EnsureVisible(startTicks);
         }
 
+        internal void RevealItem(Item item)
+        {
+            EnsureVisible(item.TimelineStartTicks, item.DurationTicks);
+            var session = _session;
+            // The track and scrollbar may have been created by the add itself. Reveal against
+            // their new layout and recheck the time range with the updated horizontal viewport.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(session, _session))
+                    return;
+
+                _headers.BringTrackIntoView(item.TrackId);
+                EnsureVisible(item.TimelineStartTicks, item.DurationTicks);
+            }, DispatcherPriority.Loaded);
+        }
+
         // ----------------------------------------------------------------------- session events
 
         private void Session_ProjectChanged(object sender, ProjectChangedEventArgs e)
@@ -445,7 +490,7 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             {
                 _surface.RebuildRows();
                 _headers.Rebuild();
-                UpdateCompactRows();
+                UpdateRowLayout();
             }
             else if (e.Kind == ProjectChangeKind.Mapping)
             {
@@ -557,6 +602,17 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             _viewport.ScrollToTicks((long)Math.Round(e.NewValue));
         }
 
+        private void SyncVerticalScrollBar()
+        {
+            var max = _rowScroll.ScrollBarMaximum.Y;
+            _vscroll.Maximum = max;
+            _vscroll.ViewportSize = _rowScroll.Viewport.Height;
+            _vscroll.SmallChange = TimelineRowLayout.TextRowHeight;
+            _vscroll.LargeChange = Math.Max(_vscroll.SmallChange, _vscroll.ViewportSize * 0.9);
+            _vscroll.Value = _rowScroll.Offset.Y;
+            _vscroll.IsVisible = max > 0;
+        }
+
         private void OnTunnelPointerWheel(object sender, PointerWheelEventArgs e)
         {
             // what the gesture means is decided by TimelineScrollInput (pure, and unit-tested for
@@ -566,6 +622,13 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             var axis = _scrollAxis.Resolve(e.Delta.X, e.Delta.Y, e.Timestamp);
             var decision = TimelineScrollInput.DecideWheel(e.Delta.X, e.Delta.Y,
                 ToScrollModifiers(e.KeyModifiers), OperatingSystem.IsMacOS(), axis);
+
+            // Let the native row scroller handle plain vertical travel inside its viewport.
+            // The ruler and modified gestures keep their existing time-axis behavior.
+            if (decision.Action == TimelineScrollAction.Zoom && e.KeyModifiers == KeyModifiers.None
+                && axis == TimelineScrollAxis.Vertical && _rowScroll.ScrollBarMaximum.Y > 0
+                && new Rect(_rowScroll.Bounds.Size).Contains(e.GetPosition(_rowScroll)))
+                return;
 
             switch (decision.Action)
             {
@@ -654,6 +717,8 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             _resetZoom.Foreground = palette.RulerLabelBrush;
             _spacer.Background = palette.RulerBackground;
             _scrollHost.Background = palette.SurfaceBackground;
+            if (Child is Grid grid)
+                grid.Background = palette.RulerBackground;
         }
     }
 }

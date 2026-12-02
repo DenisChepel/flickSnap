@@ -82,7 +82,10 @@ namespace FlickSnap.UI.Config
 
         private readonly string _actionName;
         private readonly bool _local;
+        private readonly string _localStatus;
+        private readonly string _localScope;
         private const string StatusLocal = "In zoom";
+        private const string StatusOverlay = "In capture";
         private const string StatusActive = "Active";
         private const string StatusListening = "Listening";
         private const string StatusError = "Error";
@@ -112,10 +115,15 @@ namespace FlickSnap.UI.Config
         /// <param name="actionName">The display name of the action the shortcut belongs to: a
         /// screen reader announces it with the gesture, since a row's several gesture buttons are
         /// otherwise told apart only by their key text.</param>
-        public GestureField(string actionName, bool local = false)
+        /// <param name="scope">Where the shortcut works: a local one says so in its status (a key
+        /// that only works while drawing in zoom, or in the capture overlay) instead of "Active".</param>
+        public GestureField(string actionName, HotkeyScope scope = HotkeyScope.Global)
         {
             _actionName = actionName;
-            _local = local;
+            _local = scope != HotkeyScope.Global;
+            (_localStatus, _localScope) = scope == HotkeyScope.CaptureOverlay
+                ? (StatusOverlay, "Available in the capture overlay")
+                : (StatusLocal, "Available while drawing in zoom");
             AddStatusStyles();
 
             var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
@@ -187,7 +195,7 @@ namespace FlickSnap.UI.Config
             // wide as the longest one in this font: every field — and therefore every gesture
             // button — on the page ends up the same width, without a guessed pixel minimum.
             var statusWords = new Panel();
-            foreach (var word in new[] { StatusActive, StatusListening, StatusError, StatusLocal })
+            foreach (var word in new[] { StatusActive, StatusListening, StatusError, StatusLocal, StatusOverlay })
             {
                 var sizer = new TextBlock { Text = word, FontSize = 12, Opacity = 0, IsHitTestVisible = false };
                 AutomationProperties.SetAccessibilityView(sizer, AccessibilityView.Raw);
@@ -484,8 +492,8 @@ namespace FlickSnap.UI.Config
             }
             else
             {
-                string scope = _local ? "Available while drawing in zoom" : null;
-                SetStatus("active", _local ? StatusLocal : StatusActive, scope);
+                string scope = _local ? _localScope : null;
+                SetStatus("active", _local ? _localStatus : StatusActive, scope);
                 AutomationProperties.SetHelpText(_button, scope ?? StatusActive);
             }
 

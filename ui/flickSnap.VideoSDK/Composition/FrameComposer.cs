@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using FlickSnap.VideoSDK.Model;
 using FlickSnap.VideoSDK.Playback;
 using SkiaSharp;
@@ -487,7 +488,7 @@ namespace FlickSnap.VideoSDK.Composition
                 return;
 
             var capture = InputCapture.Get(source.InputCapturePath);
-            int rowIndex = capture.LatestAtOrBefore(sourceTicks / (double)TimeSpan.TicksPerMillisecond);
+            int rowIndex = capture.CursorSampleIndexAt(sourceTicks / (double)TimeSpan.TicksPerMillisecond);
             if (rowIndex < 0)
                 return;
             var row = capture.Frames[rowIndex];
@@ -571,7 +572,7 @@ namespace FlickSnap.VideoSDK.Composition
                     canvasWidth, canvasHeight, out var map))
                 return;
 
-            int rowIndex = capture.LatestAtOrBefore(sourceMs);
+            int rowIndex = capture.CursorSampleIndexAt(sourceMs);
             if (rowIndex < 0)
                 return;
             var row = capture.Frames[rowIndex];
@@ -1237,10 +1238,19 @@ namespace FlickSnap.VideoSDK.Composition
 
         private static (double Width, double Height) MeasureTextScaled(TextContent text, double textScale)
         {
-            if (text == null || string.IsNullOrEmpty(text.Text))
+            if (text == null || (text.Square == null && string.IsNullOrEmpty(text.Text)))
                 return (0, 0);
 
             using var typeface = CreateTypeface(text);
+            if (text.Square is { } box)
+            {
+                // Box wrapping is decided in output pixels so a preview's scale can't move
+                // words between lines. The same layout is used by the compositor and gizmo.
+                using var boxFont = new SKFont(typeface, FontSizeOf(text)) { Subpixel = true };
+                var (_, width, height, _) = LayoutTextBox(text.Text ?? "", boxFont, box);
+                return (width * textScale, height * textScale);
+            }
+
             using var font = new SKFont(typeface, (float)(FontSizeOf(text) * textScale)) { Subpixel = true };
             var block = LayoutText(text.Text, font);
             return (block.Width, block.Height);
@@ -1249,19 +1259,18 @@ namespace FlickSnap.VideoSDK.Composition
         private static void DrawText(SKCanvas target, TextContent text, Transform transform,
             ItemEffects fx, double opacity, int canvasWidth, int canvasHeight, double textScale)
         {
-            if (string.IsNullOrEmpty(text.Text))
+            var square = text.Square;
+            if (square == null && string.IsNullOrEmpty(text.Text))
                 return;
 
             using var typeface = CreateTypeface(text);
-            using var font = new SKFont(typeface, (float)(FontSizeOf(text) * textScale)) { Subpixel = true };
+            var layoutScale = square != null ? textScale : 1;
+            var fontSize = FontSizeOf(text) * (square != null ? 1 : textScale);
+            using var font = new SKFont(typeface, (float)fontSize) { Subpixel = true };
 
-            // the same layout MeasureText hands the editor — the gizmo's rect cannot drift from the
-            // drawn one because there is only one measurement.
-            var block = LayoutText(text.Text, font);
-            string[] lines = block.Lines;
-            float blockW = block.Width;
-            float lineHeight = block.LineHeight;
-            float blockH = block.Height;
+            var (block, blockW, blockH, inset) = square != null
+                ? LayoutTextBox(text.Text ?? "", font, square)
+                : PlainTextLayout(text.Text, font);
             if (blockW <= 0 || blockH <= 0)
                 return;
 
@@ -1269,8 +1278,8 @@ namespace FlickSnap.VideoSDK.Composition
             // above), so unlike picture content Scale here multiplies the natural block size
             // rather than mapping to a canvas-width fraction — Scale 1 draws the text at its
             // font size. ScaleY does the same to the height when the aspect ratio is unlocked.
-            double scaleX = transform.Scale;
-            double scaleY = transform.ScaleY ?? transform.Scale;
+            double scaleX = transform.Scale * layoutScale;
+            double scaleY = (transform.ScaleY ?? transform.Scale) * layoutScale;
             double destW = blockW * scaleX;
             double destH = blockH * scaleY;
 
@@ -1287,32 +1296,141 @@ namespace FlickSnap.VideoSDK.Composition
                 target.Translate(rect.Left, rect.Top);
                 target.Scale((float)scaleX, (float)scaleY);
 
+                if (square != null)
+                    DrawTextBoxBackground(target, square, blockW, blockH, opacity);
+
                 using var paint = new SKPaint
                 {
                     IsAntialias = true,
                     Color = color.WithAlpha(AlphaByte(opacity * color.Alpha / 255.0)),
                 };
 
-                var align = text.Align switch
+                var alignment = square == null ? text.Align : TextAlign.Left;
+                var align = alignment switch
                 {
                     TextAlign.Center => SKTextAlign.Center,
                     TextAlign.Right => SKTextAlign.Right,
                     _ => SKTextAlign.Left,
                 };
-                float x = text.Align switch
+                float x = alignment switch
                 {
                     TextAlign.Center => blockW / 2,
-                    TextAlign.Right => blockW,
-                    _ => 0,
+                    TextAlign.Right => blockW - inset,
+                    _ => inset,
                 };
 
-                float baseline = -font.Metrics.Ascent;
-                for (int i = 0; i < lines.Length; i++)
-                    target.DrawText(lines[i], x, baseline + i * lineHeight, align, font, paint);
+                float baseline = inset - font.Metrics.Ascent;
+                for (int i = 0; i < block.Lines.Length; i++)
+                    target.DrawText(block.Lines[i], x, baseline + i * block.LineHeight, align, font, paint);
             }
             finally
             {
                 target.RestoreToCount(save);
+            }
+        }
+
+        private static (TextBlock Block, float Width, float Height, float Inset) PlainTextLayout(string text, SKFont font)
+        {
+            var block = LayoutText(text, font);
+            return (block, block.Width, block.Height, 0);
+        }
+
+        // Keep non-breaking spaces inside the measured word, like the image editor.
+        private static readonly Regex TextBoxWords = new(@"(?:[^\s\u200B]|[\u00A0\u2007\u202F])+",
+            RegexOptions.CultureInvariant);
+
+        private static (TextBlock Block, float Width, float Height, float Inset) LayoutTextBox(
+            string text, SKFont font, TextSquareStyle style)
+        {
+            var unwrapped = LayoutText(text.ReplaceLineEndings("\n"), font);
+            var inset = (float)(style.Padding + style.BorderWidth);
+            var naturalWidth = Math.Max(1, unwrapped.Width);
+            var outerWidth = style.Width > 0
+                ? style.Width
+                : Math.Min(TextSquareStyle.AutomaticMaxWidth, naturalWidth + 2 * inset);
+            var contentWidth = Math.Max(1, (float)(outerWidth - 2 * inset));
+            if (naturalWidth <= contentWidth)
+                return (unwrapped, contentWidth + 2 * inset, unwrapped.Height + 2 * inset, inset);
+
+            foreach (var paragraph in unwrapped.Lines)
+            {
+                foreach (var word in TextBoxWords.EnumerateMatches(paragraph))
+                    contentWidth = Math.Max(contentWidth, font.MeasureText(paragraph.AsSpan(word.Index, word.Length)));
+            }
+
+            var lines = new List<string>(unwrapped.Lines.Length);
+            foreach (var paragraph in unwrapped.Lines)
+                WrapTextBoxLine(lines, paragraph, font, contentWidth);
+
+            var block = new TextBlock(lines.ToArray(), contentWidth, font.Spacing);
+            return (block, contentWidth + 2 * inset, block.Height + 2 * inset, inset);
+        }
+
+        private static void WrapTextBoxLine(List<string> lines, string paragraph, SKFont font, float width)
+        {
+            if (font.MeasureText(paragraph) <= width)
+            {
+                lines.Add(paragraph);
+                return;
+            }
+
+            int start = 0;
+            int end = 0;
+            float advance = 0;
+            foreach (var word in TextBoxWords.EnumerateMatches(paragraph))
+            {
+                var wordWidth = font.MeasureText(paragraph.AsSpan(word.Index, word.Length));
+                var gapWidth = font.MeasureText(paragraph.AsSpan(end, word.Index - end));
+                if (advance + gapWidth + wordWidth > width)
+                {
+                    if (end > start)
+                        lines.Add(paragraph[start..end]);
+
+                    start = word.Index;
+                    advance = wordWidth;
+                }
+                else
+                {
+                    advance += gapWidth + wordWidth;
+                }
+
+                end = word.Index + word.Length;
+            }
+
+            lines.Add(paragraph[start..end]);
+        }
+
+        private static void DrawTextBoxBackground(SKCanvas target, TextSquareStyle style,
+            float width, float height, double opacity)
+        {
+            var radius = (float)Math.Min(style.CornerRadius, Math.Min(width, height) / 2);
+            var strokeWidth = (float)style.BorderWidth;
+            var bounds = new SKRect(0, 0, width, height);
+            var fill = ParseColor(style.BackgroundColor, ParseColor(TextSquareStyle.DefaultBackgroundColor, SKColors.Black));
+            using var paint = new SKPaint
+            {
+                IsAntialias = true,
+                Color = fill.WithAlpha(AlphaByte(opacity * fill.Alpha / 255.0)),
+            };
+            target.DrawRoundRect(bounds, radius, radius, paint);
+
+            if (strokeWidth > 0)
+            {
+                var border = ParseColor(style.BorderColor, SKColors.White);
+                var halfWidth = strokeWidth / 2;
+                var strokeRadius = Math.Max(0, radius - halfWidth);
+                paint.Style = SKPaintStyle.Stroke;
+                paint.StrokeWidth = strokeWidth;
+                paint.Color = border.WithAlpha(AlphaByte(opacity * border.Alpha / 255.0));
+                if (strokeRadius == 0 && radius > 0)
+                {
+                    // Keep a thick, square-cornered centerline inside the rounded silhouette.
+                    using var outline = new SKRoundRect(bounds, radius, radius);
+                    target.ClipRoundRect(outline, antialias: true);
+                }
+
+                target.DrawRoundRect(new SKRect(halfWidth, halfWidth, width - halfWidth, height - halfWidth),
+                    strokeRadius, strokeRadius, paint);
             }
         }
 

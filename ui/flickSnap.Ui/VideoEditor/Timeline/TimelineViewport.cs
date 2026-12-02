@@ -60,9 +60,9 @@ namespace FlickSnap.UI.VideoEditor.Timeline
         /// <summary>The snap/grab tolerance at the current zoom, in ticks.</summary>
         public long ToleranceTicks => TimelineViewMath.ToleranceTicks(_ticksPerPixel);
 
-        /// <summary>Reports the drawing width. Re-clamps zoom and scroll: a wider viewport lowers
-        /// the zoom-out limit (the whole project now fits at a finer scale) and can leave the
-        /// current offset past the end.</summary>
+        /// <summary>Reports the drawing width. A fitted project stays fitted when the width
+        /// changes, including when the track scrollbar takes or releases space. Otherwise the
+        /// current scale and scroll are only clamped to the new viewport limits.</summary>
         public void SetViewportWidth(double width)
         {
             if (!(width >= 0))
@@ -70,7 +70,11 @@ namespace FlickSnap.UI.VideoEditor.Timeline
             if (_viewportWidth == width)
                 return;
 
+            var wasFitted = _viewportWidth > 0 && _durationTicks > 0 && VisibleTicks >= _durationTicks;
             _viewportWidth = width;
+            if (wasFitted && width > 0)
+                _ticksPerPixel = TimelineViewMath.FitTicksPerPixel(_durationTicks, width);
+
             Reclamp();
         }
 

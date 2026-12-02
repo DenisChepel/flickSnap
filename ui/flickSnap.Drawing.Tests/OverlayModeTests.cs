@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using FlickSnap.Config;
 using FlickSnap.Drawing.Graphics;
 using FlickSnap.Drawing.Tools;
@@ -94,6 +96,70 @@ namespace FlickSnap.Drawing.Tests
             var props = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
             var source = SurfaceOf(canvas);
             source.RaiseEvent(new PointerReleasedEventArgs(source, pointer, RootOf(canvas), ToRoot(canvas, p), 0, props, KeyModifiers.None, MouseButton.Left));
+        }
+
+        [AvaloniaFact]
+        public void Modified_wheel_pans_the_image_canvas_without_changing_zoom()
+        {
+            var canvas = new DrawingCanvas();
+            var window = Host(canvas);
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                var start = canvas.ContentOffset;
+                var zoom = canvas.ContentScale;
+                var point = new Point(200, 200);
+                window.MouseWheel(point, new Vector(0, 1), RawInputModifiers.Shift);
+                Assert.Equal(new Point(start.X + 48, start.Y), canvas.ContentOffset);
+                window.MouseWheel(point, new Vector(0, 1), RawInputModifiers.Alt);
+                Assert.Equal(new Point(start.X + 48, start.Y + 48), canvas.ContentOffset);
+                Assert.Equal(zoom, canvas.ContentScale);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [AvaloniaFact]
+        public void Text_box_is_created_and_selection_padding_keeps_its_bounds_on_redo()
+        {
+            var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
+            var window = Host(canvas);
+            try
+            {
+                var pointer = MakePointer();
+                var origin = new Point(80, 60);
+                Press(canvas, pointer, origin, MouseButton.Left);
+                Release(canvas, pointer, origin);
+                Dispatcher.UIThread.RunJobs();
+                var input = Assert.Single(canvas.Children.OfType<TextBox>());
+                Assert.Equal(TextWrapping.Wrap, input.TextWrapping);
+                input.Text = "Box";
+                Dispatcher.UIThread.RunJobs();
+                canvas.CommitTextEdit();
+
+                var square = Assert.IsType<GraphicTextSquare>(Assert.Single(canvas.GraphicsList));
+                Assert.Equal("Box", square.Body);
+                Assert.Equal(10, square.TextBoxPadding);
+                Assert.Equal(ToolType.Pointer, canvas.Tool);
+                Assert.True(square.IsSelected);
+                var originalWidth = square.Right - square.Left;
+                canvas.TextBoxPadding = 30;
+                Assert.Equal(30, square.TextBoxPadding);
+                var newWidth = square.Right - square.Left;
+                Assert.True(newWidth > originalWidth);
+
+                canvas.Undo();
+                canvas.Redo();
+                var restored = Assert.IsType<GraphicTextSquare>(Assert.Single(canvas.GraphicsList));
+                Assert.Equal(30, restored.TextBoxPadding);
+                Assert.Equal(newWidth, restored.Right - restored.Left, 6);
+            }
+            finally
+            {
+                window.Close();
+            }
         }
 
         [AvaloniaTheory]

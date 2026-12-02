@@ -20,9 +20,11 @@ use crate::ui::shared::UiMonitor;
 /// so the pass only has to measure and paint.
 #[derive(Clone, PartialEq)]
 pub struct TipsInputs {
-    /// The rows' descriptions. Their hotkeys are static and come from
-    /// [`model::TIPS`].
+    /// The rows' descriptions.
     pub rows: [String; model::TIPS.len()],
+    /// The rows' hotkey labels: [`model::TIPS`]'s, but for the magnifier's,
+    /// which is the user's key (see [`TipsInputs::with_magnifier_keys`]).
+    pub keys: [String; model::TIPS.len()],
     /// The cursor in local points: the panel jumps to the other corner
     /// when it would otherwise sit under it.
     pub cursor: Pos2,
@@ -69,9 +71,31 @@ pub fn inputs(index: usize, monitor: &UiMonitor, c: &InputCtx<'_>) -> Option<Tip
     let local = Local::of(monitor);
     Some(TipsInputs {
         rows: std::array::from_fn(|k| row(&model::TIPS[k])),
+        keys: std::array::from_fn(|k| model::TIPS[k].hotkey.to_owned()),
         cursor: local.pos(i.virtual_cursor.x, i.virtual_cursor.y),
         accent: c.accent,
     })
+}
+
+impl TipsInputs {
+    /// Labels the magnifier row with the keys that toggle it: "X", "X/Z", or
+    /// a dash when the user removed every key.
+    pub fn with_magnifier_keys(mut self, keys: &[char]) -> Self {
+        let label = if keys.is_empty() {
+            "–".to_owned()
+        } else {
+            keys.iter()
+                .map(|c| c.to_ascii_uppercase().to_string())
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        for (k, row) in model::TIPS.iter().enumerate() {
+            if row.hotkey == model::MAGNIFIER_HOTKEY {
+                self.keys[k] = label.clone();
+            }
+        }
+        self
+    }
 }
 
 /// Where the panel and everything inside it goes, all in this host's
@@ -124,10 +148,7 @@ pub fn show(p: &Painter, t: &TipsInputs, screen: Rect) {
         Color32::WHITE,
     );
     let rows: Vec<_> = t.rows.iter().map(|s| body(s)).collect();
-    let keys: Vec<_> = model::TIPS
-        .iter()
-        .map(|r| body(r.hotkey))
-        .collect();
+    let keys: Vec<_> = t.keys.iter().map(|k| body(k)).collect();
     let longest = rows
         .iter()
         .map(|g| g.size().x)
