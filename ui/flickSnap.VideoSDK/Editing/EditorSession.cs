@@ -1359,8 +1359,37 @@ namespace FlickSnap.VideoSDK.Editing
                     },
                 };
                 p.Items.Add(created);
+                ApplyNewItemStyle(p, created);
             });
             return committed ? created : null;
+        }
+
+        /// <summary>
+        /// The look a new text, text box, shape or obscure box starts with, by kind; null (or a
+        /// null answer) keeps the built-in look. The editor window serves the user's saved styles
+        /// from here (see <see cref="ItemStyle"/>).
+        /// </summary>
+        public Func<ItemStyleKind, ItemStyle> NewItemStyle { get; set; }
+
+        /// <summary>Gives a just-added item the saved look for its kind. A style the project would
+        /// refuse (a settings file edited by hand, or one from a build with other limits) is
+        /// dropped rather than failing the add: the item keeps the built-in look.</summary>
+        private void ApplyNewItemStyle(Project p, Item created)
+        {
+            if (NewItemStyle is not { } styles || ItemStyle.KindOf(created) is not { } kind
+                || styles(kind) is not { } style)
+                return;
+
+            var content = created.Content.Clone();
+            var surround = created.Surround?.Clone();
+            var transform = created.Transform.Clone();
+            style.ApplyTo(created, p.Output);
+            if (p.Validate().Count == 0)
+                return;
+
+            created.Content = content;
+            created.Surround = surround;
+            created.Transform = transform;
         }
 
         /// <summary>Adds an image item at half canvas width, centered, on the topmost free video
@@ -1411,6 +1440,7 @@ namespace FlickSnap.VideoSDK.Editing
                     Transform = new Transform { Scale = DefaultObscureExtent, ScaleY = DefaultObscureExtent },
                 };
                 p.Items.Add(created);
+                ApplyNewItemStyle(p, created);
             });
             return committed ? created : null;
         }
@@ -1452,6 +1482,7 @@ namespace FlickSnap.VideoSDK.Editing
                 };
                 Composition.ShapeLineLayout.ConvertKind(created, kind, p.Output);
                 p.Items.Add(created);
+                ApplyNewItemStyle(p, created);
             });
             return committed ? created : null;
         }

@@ -690,6 +690,31 @@
                             TextWrapping="Wrap" />
                     </StackPanel>
 
+                    <!--  the image editor's "Make default for new …", for the kinds whose look is
+                          worth keeping (text, text box, shape, obscure box): new items of the kind
+                          start with it (SelectedItemViewModel.StyleDefaults.cs, ItemStyle).
+                          A wrap panel because the label is long and Reset sits beside it.  -->
+                    <StackPanel IsVisible="{Binding ShowStyleDefault}" Spacing="6">
+                        <WrapPanel ItemSpacing="6" LineSpacing="6">
+                            <Button
+                                Command="{Binding CommandSaveStyleDefault}"
+                                Content="{Binding StyleDefaultSaveLabel}"
+                                IsVisible="{Binding CanSaveStyleDefault}"
+                                ToolTip.Tip="{loc:T Video_StyleDefaultSaveTip}" />
+                            <Button
+                                Command="{Binding CommandResetStyleDefault}"
+                                Content="{loc:T Video_StyleDefaultReset}"
+                                IsVisible="{Binding CanResetStyleDefault}"
+                                ToolTip.Tip="{loc:T Video_StyleDefaultResetTip}" />
+                        </WrapPanel>
+                        <TextBlock
+                            FontSize="11"
+                            Classes="caption"
+                            IsVisible="{Binding StyleIsDefault}"
+                            Text="{Binding StyleDefaultCurrentText}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+
                     <TextBlock
                         FontSize="11"
                         Classes="caption"

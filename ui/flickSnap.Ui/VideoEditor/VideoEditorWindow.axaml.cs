@@ -160,6 +160,8 @@ namespace FlickSnap.UI.VideoEditor
 
         private static SettingsVideoEditor Settings => SettingsRoot.Current?.VideoEditor;
 
+        private NewItemStyleStore _styleStore;
+
         private static SettingsEditor EditorSettings => SettingsRoot.Current?.Editor;
 
         public RelayCommand CommandPlayPause { get; }
@@ -813,6 +815,14 @@ namespace FlickSnap.UI.VideoEditor
             RefreshInputOverlayButtons();
             RefreshVoiceRecordEnabled(); // a project to record into now exists
 
+            // new texts, text boxes, shapes and obscure boxes start with the user's saved look
+            if (Settings != null)
+            {
+                _styleStore = new NewItemStyleStore(Settings, TrySaveSettings);
+                _editor.NewItemStyle = _styleStore.Get;
+            }
+
+            Inspector.StyleStore = _styleStore;
             Inspector.Session = _editor;
             timeline.Session = _editor;
 
@@ -2931,6 +2941,10 @@ namespace FlickSnap.UI.VideoEditor
 
             if (_session != null)
                 _session.PropertyChanged -= Session_PropertyChanged;
+
+            Inspector.StyleStore = null;
+            _styleStore?.Dispose();
+            _styleStore = null;
 
             // sidecar generation belongs to this window's edit: cancel whatever is running.
             Inspector.Analysis = null;

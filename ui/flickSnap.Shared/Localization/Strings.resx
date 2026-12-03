@@ -337,4 +337,37 @@
   <data name="Video_MoveResizeNeedsBackground" xml:space="preserve">
     <value>Add a visible Background track to move or resize the video.</value>
   </data>
+  <data name="Video_StyleDefaultSave_Text" xml:space="preserve">
+    <value>Use this style for new text</value>
+  </data>
+  <data name="Video_StyleDefaultSave_TextBox" xml:space="preserve">
+    <value>Use this style for new text boxes</value>
+  </data>
+  <data name="Video_StyleDefaultSave_Shape" xml:space="preserve">
+    <value>Use this style for new shapes</value>
+  </data>
+  <data name="Video_StyleDefaultSave_Obscure" xml:space="preserve">
+    <value>Use this style for new obscure boxes</value>
+  </data>
+  <data name="Video_StyleDefaultCurrent_Text" xml:space="preserve">
+    <value>New text starts with this style.</value>
+  </data>
+  <data name="Video_StyleDefaultCurrent_TextBox" xml:space="preserve">
+    <value>New text boxes start with this style.</value>
+  </data>
+  <data name="Video_StyleDefaultCurrent_Shape" xml:space="preserve">
+    <value>New shapes start with this style.</value>
+  </data>
+  <data name="Video_StyleDefaultCurrent_Obscure" xml:space="preserve">
+    <value>New obscure boxes start with this style.</value>
+  </data>
+  <data name="Video_StyleDefaultSaveTip" xml:space="preserve">
+    <value>Saves the font, colors, sizes, shadow, opacity and the appear and disappear animations. The words, position and timing are not saved.</value>
+  </data>
+  <data name="Video_StyleDefaultReset" xml:space="preserve">
+    <value>Reset</value>
+  </data>
+  <data name="Video_StyleDefaultResetTip" xml:space="preserve">
+    <value>New items of this kind start with the built-in style again.</value>
+  </data>
 </root>

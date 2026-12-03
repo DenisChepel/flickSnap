@@ -175,6 +175,26 @@ namespace FlickSnap.Shared.Tests
         }
 
         [Fact]
+        public void VideoEditorNewItemStyles_RoundTripAsJsonStrings()
+        {
+            const string style = "{\"Kind\":\"TextBox\",\"ReferenceHeightPx\":1080,\"Content\":{\"$type\":\"text\",\"Font\":\"Arial\",\"Size\":60}}";
+            var original = new SettingsRoot();
+            original.VideoEditor.NewItemStyles = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["TextBox"] = style,
+                ["Obscure"] = "{}",
+            };
+
+            SettingsService.Save(original, _path);
+            var loaded = SettingsService.Load(_path);
+
+            Assert.Equal(2, loaded.VideoEditor.NewItemStyles.Count);
+            Assert.Equal(style, loaded.VideoEditor.NewItemStyles["TextBox"]);
+            Assert.Equal("{}", loaded.VideoEditor.NewItemStyles["Obscure"]);
+            Assert.Empty(new SettingsRoot().VideoEditor.NewItemStyles);
+        }
+
+        [Fact]
         public void StartupOptions_DefaultToAutoStart_AndRoundTrip()
         {
             // auto-start is registered by the Velopack install hook on Windows only; elsewhere the

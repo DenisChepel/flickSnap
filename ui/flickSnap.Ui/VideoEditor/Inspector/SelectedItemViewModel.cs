@@ -43,7 +43,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
     /// Deliberately free of Avalonia types: the panel binds to this, and the tests drive it with no
     /// UI framework at all.
     /// </summary>
-    public sealed class SelectedItemViewModel : SimpleNotifyObject
+    public sealed partial class SelectedItemViewModel : SimpleNotifyObject
     {
         /// <summary>What a newly created transition gets: long enough to read as an effect, short
         /// enough not to eat a short clip.</summary>
@@ -3790,6 +3790,9 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
         private void Session_ProjectChanged(object sender, ProjectChangedEventArgs e)
         {
+            // before the origin check: the style row compares against the dials this panel moves
+            RefreshStyleDefault();
+
             // our own write: the fields already hold what we sent, and re-reading mid-edit would
             // fight the control the user is holding down.
             if (ReferenceEquals(e.Origin, this))
@@ -3809,6 +3812,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             _syncing = true;
             try
             {
+                RefreshStyleDefault();
                 var item = SelectedItem;
                 var track = SelectedTrack;
                 var isAudio = track is { Kind: TrackKind.Audio };

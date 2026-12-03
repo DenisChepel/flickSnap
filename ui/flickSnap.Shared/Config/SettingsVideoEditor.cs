@@ -259,6 +259,18 @@ namespace FlickSnap.Config
             set => Set(ref _pinnedOverflowTool, value);
         }
 
+        /// <summary>The look new items start with, by kind name (Text, TextBox, Shape, Obscure),
+        /// as the video library's own style JSON (FlickSnap.VideoSDK.Editing.ItemStyle). Written by
+        /// the inspector's "use this style for new …" button; a kind with no entry starts with the
+        /// built-in look. Replace the dictionary rather than mutating it, so the change is raised.</summary>
+        [Browsable(false)]
+        public Dictionary<string, string> NewItemStyles
+        {
+            get => _newItemStyles;
+            set => Set(ref _newItemStyles, value ?? new Dictionary<string, string>());
+        }
+
+        private Dictionary<string, string> _newItemStyles = new Dictionary<string, string>();
         private List<string> _toolbarOrder;
         private List<string> _hiddenTools;
         private string _pinnedOverflowTool;
