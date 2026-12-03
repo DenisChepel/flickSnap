@@ -187,12 +187,13 @@ namespace FlickSnap.Drawing.Tools
             var width = text.TextLayoutWidth;
             _txtBox.MaxWidth = width;
             _txtBox.Width = text.BoxWidth > 0 || text is GraphicTextSquare ? width : double.NaN;
-            Canvas.SetLeft(_txtBox, text.Left + text.Padding + TEXTBOX_ALIGN_X);
-            Canvas.SetTop(_txtBox, text.Top + text.Padding);
+            var origin = new Point(text.Left + text.Padding + TEXTBOX_ALIGN_X, text.Top + text.Padding) + text.TextOffset;
+            Canvas.SetLeft(_txtBox, origin.X);
+            Canvas.SetTop(_txtBox, origin.Y);
 
             var center = text.CenterOfRotation;
             _txtBox.RenderTransform = text.Angle == 0 ? null : new RotateTransform(text.Angle,
-                center.X - text.Left - text.Padding - TEXTBOX_ALIGN_X, center.Y - text.Top - text.Padding);
+                center.X - origin.X, center.Y - origin.Y);
         }
 
         private void PlaceOverNote(GraphicStickyNote note)

@@ -17,6 +17,10 @@ namespace FlickSnap.Drawing.Graphics
         private double _textBoxPadding = SavedToolSettings.DefaultTextBoxPadding;
         [Transient] private object _naturalWidthKey;
         [Transient] private double _naturalWidth;
+        [Transient] private object _capOffsetKey;
+        [Transient] private double _capOffset;
+        [Transient] private object _textOffsetKey;
+        [Transient] private Vector _textOffset;
 
         public GraphicTextSquare() { }
 
@@ -81,6 +85,65 @@ namespace FlickSnap.Drawing.Graphics
             }
         }
 
+        /// <summary>
+        /// Moves the text inside the box without changing its size: down or up so the capitals
+        /// sit centered between the top and bottom edges whatever the font's metrics, and, while
+        /// the box is sized to its text, sideways so the glyphs' ink leaves the same gap to the
+        /// left and the right edge (advance widths include side bearings that differ between the
+        /// first and the last letter). The video editor's text box does the same.
+        /// </summary>
+        internal override Vector TextOffset
+        {
+            get
+            {
+                var form = CreateFormattedText();
+                var layoutWidth = TextLayoutWidth;
+                var key = (form, layoutWidth, BoxWidth);
+                if (key.Equals(_textOffsetKey))
+                    return _textOffset;
+
+                double x = 0;
+                if (BoxWidth <= 0 && NaturalWidth <= layoutWidth
+                    && form.BuildGeometry(new Point()) is { } geometry)
+                {
+                    var ink = geometry.Bounds;
+                    if (ink.Width > 0)
+                        x = ((layoutWidth - ink.Right) - ink.Left) / 2;
+                }
+
+                _textOffset = new Vector(x, CapCenteringOffset);
+                _textOffsetKey = key;
+                return _textOffset;
+            }
+        }
+
+        /// <summary>How far to move the text down (negative: up) so the room above the capitals
+        /// equals the room below the last baseline. Every line has the same height, so that room
+        /// is the same for any line count.</summary>
+        private double CapCenteringOffset
+        {
+            get
+            {
+                var key = (FontName, FontSize, FontStyle, FontWeight, FontStretch);
+                if (key.Equals(_capOffsetKey))
+                    return _capOffset;
+
+                var line = new FormattedText("H", CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight, BodyTypeface, FontSize, Brushes.Black); // no geometry without a brush
+                double offset = 0;
+                if (line.BuildGeometry(new Point()) is { } geometry && geometry.Bounds.Height > 0)
+                {
+                    var above = geometry.Bounds.Top;
+                    var below = line.Height - line.Baseline;
+                    offset = (below - above) / 2;
+                }
+
+                _capOffset = offset;
+                _capOffsetKey = key;
+                return offset;
+            }
+        }
+
         internal override void DeclarePropertyEffects(Dictionary<string, InvalidationAspects> map)
         {
             base.DeclarePropertyEffects(map);
@@ -114,7 +177,7 @@ namespace FlickSnap.Drawing.Graphics
             }
 
             if (showText)
-                context.DrawText(CreateFormattedText(), new Point(Left + Padding, Top + Padding));
+                context.DrawText(CreateFormattedText(), new Point(Left + Padding, Top + Padding) + TextOffset);
         }
 
         internal override void DrawShadowSilhouette(DrawingContext context)

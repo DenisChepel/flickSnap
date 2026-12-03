@@ -289,6 +289,10 @@ namespace FlickSnap.Drawing.Graphics
         /// <summary>Inset of the body from the bounds, where the in-place editor sits.</summary>
         internal virtual double Padding => HasFill ? TextPadding : PlainTextPadding;
 
+        /// <summary>Where the body sits relative to its padded origin; the in-place editor follows
+        /// it so typing lines up with the committed text.</summary>
+        internal virtual Vector TextOffset => default;
+
         protected virtual void DrawObjectImpl(DrawingContext context, bool showText)
         {
             // NOTE: unlike WPF, the rotation transform is pushed by the callers (Draw/DrawObject), not here.

@@ -361,7 +361,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 return;
 
             var dialog = new FontDialog(
-                String.IsNullOrWhiteSpace(vm.FontFamily) ? "Segoe UI" : vm.FontFamily,
+                String.IsNullOrWhiteSpace(vm.FontFamily) ? EditorFonts.Text : vm.FontFamily,
                 familyOnly: true);
 
             await dialog.ShowDialog<bool?>(owner);

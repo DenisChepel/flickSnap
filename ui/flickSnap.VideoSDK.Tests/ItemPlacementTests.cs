@@ -329,6 +329,35 @@ namespace FlickSnap.VideoSDK.Tests
             Assert.InRange(lil.H / 470.0, big.H / 1080.0 - 0.01, big.H / 1080.0 + 0.01);
         }
 
+        /// <summary>
+        /// A text box sized to its text leaves the same gap around the capitals on both sides and
+        /// above and below, whatever the font: the font's own metrics put different room above the
+        /// capitals than below the baseline, and its side bearings differ between letters.
+        /// </summary>
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Segoe UI")]
+        [InlineData("Arial")]
+        [InlineData("Times New Roman")]
+        public void Text_box_centers_its_capitals_in_the_box(string font)
+        {
+            const int CanvasW = 1920, CanvasH = 1080;
+
+            var project = TextProject("HELH", size: 120, out var item);
+            var text = (TextContent)item.Content;
+            text.Font = font;
+            text.Square = new TextSquareStyle { BackgroundColor = "#FF000000" };
+            item.Transform = new ModelTransform { X = 0.5, Y = 0.5, Scale = 1 };
+
+            Assert.True(ItemPlacement.TryResolve(project, item, CanvasW, CanvasH, out var box));
+            var ink = InkBounds(Compose(project, CanvasW, CanvasH, null), CanvasW, CanvasH);
+            Assert.NotNull(ink);
+            var (left, top, right, bottom) = ink.Value;
+
+            Assert.InRange((left - box.X) - (box.Right - right), -1.5, 1.5);
+            Assert.InRange((top - box.Y) - (box.Bottom - bottom), -1.5, 1.5);
+        }
+
         /// <summary>Text that draws nothing measures to nothing (and therefore places nothing).</summary>
         [Fact]
         public void Empty_text_measures_to_zero()

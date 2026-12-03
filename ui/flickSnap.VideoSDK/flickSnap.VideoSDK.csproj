@@ -34,6 +34,15 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <!-- Inter, the default face of text items, read by TextTypefaces. Linked from the app's own
+         font assets so there is one copy in the repository; Skia cannot reach the app's Avalonia
+         resources, and the export process (VideoRender) has none. -->
+    <EmbeddedResource Include="..\flickSnap.Ui\Assets\Fonts\Inter\Inter-Regular.ttf">
+      <Link>Fonts\Inter-Regular.ttf</Link>
+      <LogicalName>FlickSnap.VideoSDK.Fonts.Inter-Regular.ttf</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
     <!-- 8.1.0 is the FFmpeg.AutoGen series generated against FFmpeg 8.1
          (avcodec 62 / avformat 62 / avutil 60 / swscale 9 / swresample 6) — the exact
          majors of the DLLs shipped in the recorder folder. FFmpegLoader asserts the
