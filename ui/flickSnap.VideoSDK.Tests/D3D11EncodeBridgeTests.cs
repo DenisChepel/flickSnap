@@ -99,22 +99,22 @@ namespace FlickSnap.VideoSDK.Tests
         private static (int Y, int U, int V) Sample((byte[] Y, byte[] Uv) planes, int w, int x, int y)
             => (planes.Y[y * w + x], planes.Uv[(y / 2) * w + (x / 2) * 2], planes.Uv[(y / 2) * w + (x / 2) * 2 + 1]);
 
-        /// <summary>The BT.601 limited-range NV12 samples of an opaque colour (the test's own
+        /// <summary>The BT.709 limited-range NV12 samples of an opaque colour (the test's own
         /// oracle; the crate's self-check computes the same in Rust).</summary>
-        private static (double Y, double U, double V) Bt601Limited(SKColor color)
+        private static (double Y, double U, double V) Bt709Limited(SKColor color)
         {
             double r = color.Red, g = color.Green, b = color.Blue;
-            double ey = 0.299 * r + 0.587 * g + 0.114 * b;
-            double eu = (b - ey) / 1.772; // 0.5 / (1 - Kb)
-            double ev = (r - ey) / 1.402; // 0.5 / (1 - Kr)
+            double ey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            double eu = (b - ey) / 1.8556; // 2 (1 - Kb)
+            double ev = (r - ey) / 1.5748; // 2 (1 - Kr)
             return (16 + 219 * ey / 255, 128 + 224 * eu / 255, 128 + 224 * ev / 255);
         }
 
-        private static void AssertBt601(SKColor color, (int Y, int U, int V) sample, string where, int tolerance = 4)
+        private static void AssertBt709(SKColor color, (int Y, int U, int V) sample, string where, int tolerance = 4)
         {
-            var (ey, eu, ev) = Bt601Limited(color);
+            var (ey, eu, ev) = Bt709Limited(color);
             Assert.True(Math.Abs(sample.Y - ey) <= tolerance && Math.Abs(sample.U - eu) <= tolerance && Math.Abs(sample.V - ev) <= tolerance,
-                $"{where}: got YUV ({sample.Y},{sample.U},{sample.V}) for {color}, expected BT.601 limited ({ey:F1},{eu:F1},{ev:F1})");
+                $"{where}: got YUV ({sample.Y},{sample.U},{sample.V}) for {color}, expected BT.709 limited ({ey:F1},{eu:F1},{ev:F1})");
         }
 
         /// <summary>One frame through the shared-slot protocol: draw, submit for the bridge,
@@ -129,7 +129,7 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
-        public void Converts_a_composed_frame_to_bt601_limited_nv12_in_place()
+        public void Converts_a_composed_frame_to_bt709_limited_nv12_in_place()
         {
             const int w = 160, h = 120;
             using var rig = Require(w, h, 2);
@@ -147,12 +147,34 @@ namespace FlickSnap.VideoSDK.Tests
             var planes = rig.Bridge.ReadNv12(frame.Texture);
             Assert.Equal(w * h, planes.Y.Length);
             Assert.Equal(w * h / 2, planes.Uv.Length);
-            AssertBt601(corner, Sample(planes, w, 4, 4), "top-left corner block");
-            AssertBt601(left, Sample(planes, w, 40, 60), "left half");
-            AssertBt601(left, Sample(planes, w, 8, h - 4), "bottom-left");
-            AssertBt601(right, Sample(planes, w, 120, 60), "right half");
-            AssertBt601(right, Sample(planes, w, w - 2, 2), "top-right");
-            AssertBt601(right, Sample(planes, w, w - 2, h - 2), "bottom-right");
+            AssertBt709(corner, Sample(planes, w, 4, 4), "top-left corner block");
+            AssertBt709(left, Sample(planes, w, 40, 60), "left half");
+            AssertBt709(left, Sample(planes, w, 8, h - 4), "bottom-left");
+            AssertBt709(right, Sample(planes, w, 120, 60), "right half");
+            AssertBt709(right, Sample(planes, w, w - 2, 2), "top-right");
+            AssertBt709(right, Sample(planes, w, w - 2, h - 2), "bottom-right");
+        }
+
+        [Fact]
+        public void Thin_red_ink_keeps_its_luma_and_chroma_on_the_gpu()
+        {
+            const int w = 96, h = 64;
+            using var rig = Require(w, h, 2);
+            using var frame = RoundTrip(rig, 0, canvas =>
+            {
+                canvas.Clear(SKColors.White);
+                using var ink = new SKPaint { Color = new SKColor(230, 0, 0) };
+                canvas.DrawRect(29, 0, 3, h, ink);
+            });
+
+            var planes = rig.Bridge.ReadNv12(frame.Texture);
+            var (inkY, inkU, inkV) = Sample(planes, w, 30, h / 2);
+            var (nextY, _, _) = Sample(planes, w, 32, h / 2);
+            Assert.InRange(inkY, 54, 62);
+            Assert.InRange(nextY, 231, 239);
+            Assert.InRange(inkU, 96, 122);
+            Assert.InRange(inkV, 175, 235);
+            AssertBt709(SKColors.White, Sample(planes, w, 40, h / 2), "white beside the stroke");
         }
 
         /// <summary>The conversion must land on what the readback path's swscale produces for the
@@ -180,7 +202,7 @@ namespace FlickSnap.VideoSDK.Tests
             converter.Convert(bitmap.GetPixels(), bitmap.RowBytes, nv12);
 
             // Luma is per pixel and must agree everywhere. Chroma is subsampled, and the two
-            // converters filter differently across a colour edge (swscale's bilinear taps against
+            // converters filter differently across a colour edge (swscale's area filter against
             // the video processor's), so chroma is compared only where the source is flat around
             // the sample — a 6x6 neighbourhood, wider than either filter's support.
             int worstY = 0, worstUv = 0, comparedUv = 0;
@@ -254,7 +276,7 @@ namespace FlickSnap.VideoSDK.Tests
 
             // each holds its own picture
             for (int n = 0; n < 3; n++)
-                AssertBt601(new SKColor((byte)(40 * n), (byte)(200 - 50 * n), 90), Sample(rig.Bridge.ReadNv12(held[n].Texture), w, w / 2, h / 2), $"held frame {n}");
+                AssertBt709(new SKColor((byte)(40 * n), (byte)(200 - 50 * n), 90), Sample(rig.Bridge.ReadNv12(held[n].Texture), w, w / 2, h / 2), $"held frame {n}");
 
             // a second reference (the encoder's) keeps a texture out after ours is dropped
             var encoderHold = ffmpeg.av_buffer_ref(held[0].Frame->buf[0]);
@@ -327,7 +349,7 @@ namespace FlickSnap.VideoSDK.Tests
             Assert.True(rig.Bridge != null, "the bridge did not come up after a failed attempt: " + reason);
             var probe = new SKColor(200, 60, 30);
             using var frame = RoundTrip(rig, 0, c => c.Clear(probe));
-            AssertBt601(probe, Sample(rig.Bridge.ReadNv12(frame.Texture), w, w / 2, h / 2), "after recovery");
+            AssertBt709(probe, Sample(rig.Bridge.ReadNv12(frame.Texture), w, w / 2, h / 2), "after recovery");
             Assert.Equal(live + 1, HardwareFrame.LiveCount);
         }
 
@@ -376,7 +398,7 @@ namespace FlickSnap.VideoSDK.Tests
                 if (pending.Count > 4)
                 {
                     var (index, done) = pending.Dequeue();
-                    AssertBt601(new SKColor((byte)(index * 37), (byte)(index * 91), (byte)(index * 53)),
+                    AssertBt709(new SKColor((byte)(index * 37), (byte)(index * 91), (byte)(index * 53)),
                         Sample(rig.Bridge.ReadNv12(done.Texture), w, w / 2, h / 2), $"frame {index}");
                     done.Dispose();
                 }
@@ -384,7 +406,7 @@ namespace FlickSnap.VideoSDK.Tests
             while (pending.Count > 0)
             {
                 var (index, done) = pending.Dequeue();
-                AssertBt601(new SKColor((byte)(index * 37), (byte)(index * 91), (byte)(index * 53)),
+                AssertBt709(new SKColor((byte)(index * 37), (byte)(index * 91), (byte)(index * 53)),
                     Sample(rig.Bridge.ReadNv12(done.Texture), w, w / 2, h / 2), $"frame {index}");
                 done.Dispose();
             }

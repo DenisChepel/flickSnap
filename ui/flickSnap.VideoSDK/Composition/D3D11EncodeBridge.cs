@@ -27,8 +27,9 @@ namespace FlickSnap.VideoSDK.Composition
     /// <para><b>Why a GPU colour conversion rather than BGRA frames.</b> NVENC does accept BGRA
     /// D3D11 textures but converts them in the driver with a fixed BT.601-limited matrix and tags
     /// the stream BT.470BG, and AMF's FFmpeg 7.1 encoder takes no RGB D3D11 format at all. The
-    /// video processor runs with an explicit BT.601 matrix, full-range RGB in, 16 to 235 out and
-    /// driver auto-processing off: the same matrix swscale applies on the readback path, so the
+    /// video processor runs with an explicit BT.709 matrix, full-range RGB in, 16 to 235 out and
+    /// driver auto-processing off: the same matrix swscale applies on the readback path
+    /// (<see cref="YuvColor"/>) and the encoder tags the stream with, so the
     /// zero-copy output matches the fallback it may silently be replaced by. A one-frame self-check
     /// at creation (in the crate) converts a known colour and reads the NV12 back, so a driver that
     /// ignores the colour-space flags (or a broken share) degrades to readback at startup rather
@@ -63,7 +64,7 @@ namespace FlickSnap.VideoSDK.Composition
 
         /// <summary>For the diagnostic line that names the encode path.</summary>
         public string Description =>
-            $"Direct3D 11 zero-copy: {_ring.SlotCount} shared render targets, VideoProcessor BGRA->NV12 (BT.601 limited) into pooled encoder textures";
+            $"Direct3D 11 zero-copy: {_ring.SlotCount} shared render targets, VideoProcessor BGRA->NV12 (BT.709 limited) into pooled encoder textures";
 
         /// <summary>The ring's <see cref="D3D12ReadbackRing.SubmitShared"/> for the slot.</summary>
         public ulong SubmitFrame(int slot) => _ring.SubmitShared(slot);
@@ -106,7 +107,7 @@ namespace FlickSnap.VideoSDK.Composition
 
                 bridge._frames = new HardwareFrames(ring.Device, ring.Width, ring.Height,
                     bridge._converter.AcquireTexture, Interop.GpuNv12Converter.ReleaseTexture,
-                    "Direct3D 11 NV12 textures (VideoProcessor BGRA->NV12, BT.601 limited)");
+                    "Direct3D 11 NV12 textures (VideoProcessor BGRA->NV12, BT.709 limited)");
 
                 afterBuilt?.Invoke(bridge);
 

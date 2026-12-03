@@ -29,7 +29,7 @@ namespace FlickSnap.VideoSDK.Composition
         private AVCodecContext* _ctx;
         private AVFrame* _frame;
         private AVPacket* _pkt;
-        private SwsContext* _sws;
+        private readonly BgraConverter _converter = new BgraConverter();
 
         private readonly AVRational _timeBase;
         private readonly long _startTimeTicks;
@@ -37,12 +37,6 @@ namespace FlickSnap.VideoSDK.Composition
         private long _lastPtsTicks = long.MinValue;
         private bool _draining;
         private bool _disposed;
-
-        // reused pointer arrays for sws_scale (no per-frame allocation)
-        private readonly byte*[] _srcData = new byte*[4];
-        private readonly int[] _srcStride = new int[4];
-        private readonly byte*[] _dstData = new byte*[4];
-        private readonly int[] _dstStride = new int[4];
 
         public SyncStreamDecoder(string path, int streamIndex, FrameBufferPool pool)
         {
@@ -244,23 +238,8 @@ namespace FlickSnap.VideoSDK.Composition
                 buffer = _pool.Rent(checked(rowBytes * height));
                 try
                 {
-                    _sws = ffmpeg.sws_getCachedContext(_sws, width, height, (AVPixelFormat)_frame->format,
-                        width, height, AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_BILINEAR, null, null, null);
-                    if (_sws == null)
-                        throw new InvalidOperationException("sws_getCachedContext failed for format " + _frame->format);
-
-                    for (uint i = 0; i < 4; i++)
-                    {
-                        _srcData[i] = _frame->data[i];
-                        _srcStride[i] = _frame->linesize[i];
-                    }
-
-                    _dstData[0] = (byte*)buffer.Address;
-                    _dstStride[0] = rowBytes;
-                    _dstData[1] = _dstData[2] = _dstData[3] = null;
-                    _dstStride[1] = _dstStride[2] = _dstStride[3] = 0;
-
-                    ffmpeg.sws_scale(_sws, _srcData, _srcStride, 0, height, _dstData, _dstStride);
+                    YuvColor.RequireSupportedRenderColor(_frame);
+                    _converter.Convert(_frame, buffer.Address, rowBytes, width, height);
                 }
                 catch
                 {
@@ -293,11 +272,7 @@ namespace FlickSnap.VideoSDK.Composition
                 return;
             _disposed = true;
 
-            if (_sws != null)
-            {
-                ffmpeg.sws_freeContext(_sws);
-                _sws = null;
-            }
+            _converter.Dispose();
 
             if (_frame != null)
             {

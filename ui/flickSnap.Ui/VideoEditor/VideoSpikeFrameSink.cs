@@ -154,6 +154,22 @@ namespace FlickSnap.UI.VideoEditor
             }, DispatcherPriority.Render);
         }
 
+        public void CancelFrame(in FrameTarget target)
+        {
+            if (target.Token is not LockToken token)
+                return;
+
+            token.Framebuffer.Dispose();
+            lock (_sync)
+            {
+                if (token.Version == _version)
+                {
+                    _busy[token.Index] = false;
+                    Monitor.PulseAll(_sync);
+                }
+            }
+        }
+
         private sealed record LockToken(int Index, int Version, ILockedFramebuffer Framebuffer);
 
         public void Dispose()

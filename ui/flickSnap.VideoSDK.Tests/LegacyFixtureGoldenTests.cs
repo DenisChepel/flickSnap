@@ -212,7 +212,11 @@ namespace FlickSnap.VideoSDK.Tests
                     continue;
                 }
 
-                var frame = capture.Frames[capture.LatestAtOrBefore(sample.SourceTicks.Value / (double)TimeSpan.TicksPerMillisecond)];
+                // Sidecar timestamps are rounded to microseconds. The video clock
+                // can precede a row for the same frame by up to one microsecond.
+                long sourceTicks = sample.SourceTicks.Value;
+                var frame = capture.Frames.Last(row =>
+                    (long)Math.Round(row.TimeMs * TimeSpan.TicksPerMillisecond) <= sourceTicks + 10);
                 var scaleX = (sample.Dest[2] - sample.Dest[0]) / (sample.Src[2] - sample.Src[0]);
                 var scaleY = (sample.Dest[3] - sample.Dest[1]) / (sample.Src[3] - sample.Src[1]);
                 var left = sample.Dest[0] + (frame.X - sample.Src[0]) * scaleX;

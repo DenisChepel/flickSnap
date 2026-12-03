@@ -4,7 +4,7 @@ namespace FlickSnap.Interop
 {
     /// <summary>
     /// The Direct3D 11 video processor that turns a readback ring slot's BGRA texture into an NV12
-    /// texture in video memory (BT.601, limited range), and the NV12 textures it writes into
+    /// texture in video memory (BT.709, limited range), and the NV12 textures it writes into
     /// (<c>flicksnap_gpu_nv12_*_windows</c>).
     /// </summary>
     /// <remarks>
@@ -28,7 +28,7 @@ namespace FlickSnap.Interop
 
         /// <summary>
         /// Builds the converter over a shareable ring of <paramref name="device"/> and self-checks
-        /// it (one known colour through slot 0, converted and compared with BT.601 limited range),
+        /// it (one known colour through slot 0, converted and compared with BT.709 limited range),
         /// or returns null with the reason. Slot 0 must be idle and is idle again either way, so a
         /// caller that falls back reads back over the same ring. Never throws for a driver that
         /// refused: the caller stays on readback.
@@ -46,14 +46,14 @@ namespace FlickSnap.Interop
             using (var deviceLease = device.Lease())
             using (var ringLease = ring.Lease())
             {
-                result = NativeMethods.flicksnap_gpu_nv12_converter_create_windows((FlickSnapGpuDevice*)deviceLease.Handle,
+                result = NativeMethods.flicksnap_gpu_nv12_converter_create_bt709_windows((FlickSnapGpuDevice*)deviceLease.Handle,
                     (FlickSnapGpuReadbackRing*)ringLease.Handle, &created);
             }
 
             status = (InteropStatus)result;
             if (result != (int)InteropStatus.Ok || created == null)
             {
-                failureReason = GpuStatus.Describe(result, "flicksnap_gpu_nv12_converter_create_windows");
+                failureReason = GpuStatus.Describe(result, "flicksnap_gpu_nv12_converter_create_bt709_windows");
                 return null;
             }
 

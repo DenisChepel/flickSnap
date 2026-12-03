@@ -325,8 +325,11 @@
   <data name="Video_PreviewFitTip" xml:space="preserve">
     <value>Reset preview zoom. Fit fills the window, and turning it off caps the starting zoom at 100%. Ctrl+wheel zooms around the pointer.</value>
   </data>
+  <data name="Video_PreviewActualSize" xml:space="preserve">
+    <value>Reset zoom</value>
+  </data>
   <data name="Video_PreviewActualSizeTip" xml:space="preserve">
-    <value>Show the video at 100%: one video pixel per screen pixel, the way it will look in a player. Hold Space and drag to move around a frame larger than the preview.</value>
+    <value>Return the preview to 100%: one video pixel per screen pixel, the way it will look in a player. Hold Space and drag to move around a frame larger than the preview.</value>
   </data>
   <data name="Video_FillCanvas" xml:space="preserve">
     <value>Fill Canvas</value>

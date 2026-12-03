@@ -17,12 +17,9 @@ namespace FlickSnap.VideoSDK.Media
     /// computed from its own source rows, so the slice split cannot change a value.
     ///
     /// <para>
-    /// The conversion keeps swscale's default matrix (BT.601, limited range) and the streams
-    /// stay untagged, exactly as the writer always did: the decoder converts sources to BGRA with
-    /// the same default, so the round trip reproduces the source's YUV values whatever matrix it
-    /// was tagged with, and players keep applying the source's convention. Moving the pipeline to
-    /// BT.709 needs the decode side to convert with the source's matrix first; that is a
-    /// follow-up spanning both ends, not a per-encoder setting.
+    /// The conversion writes BT.709 limited range with properly filtered chroma
+    /// (<see cref="YuvColor"/>), the matrix the encoder tags the stream with; the decoders read
+    /// each source with its own tagged matrix, so a recording keeps its colours through a render.
     /// </para>
     /// Not thread-safe: one converter per stage.
     /// </summary>
@@ -37,7 +34,7 @@ namespace FlickSnap.VideoSDK.Media
 
         /// <summary>Builds the scaler for <paramref name="srcWidth"/> x <paramref name="srcHeight"/>
         /// BGRA input to <paramref name="dstWidth"/> x <paramref name="dstHeight"/> NV12 output
-        /// (bilinear when scaling, the same flag the writer always used).</summary>
+        /// (an area average when scaling down; <see cref="YuvColor.EncodeFlags"/>).</summary>
         /// <param name="threads">Slice threads; 0 selects <see cref="DefaultThreads"/>.</param>
         public Nv12Converter(int srcWidth, int srcHeight, int dstWidth, int dstHeight, int threads = 0)
         {
@@ -69,9 +66,10 @@ namespace FlickSnap.VideoSDK.Media
                 Check(ffmpeg.av_opt_set_int(_sws, "dstw", dstWidth, 0), "dstw");
                 Check(ffmpeg.av_opt_set_int(_sws, "dsth", dstHeight, 0), "dsth");
                 Check(ffmpeg.av_opt_set_int(_sws, "dst_format", (int)AVPixelFormat.AV_PIX_FMT_NV12, 0), "dst_format");
-                Check(ffmpeg.av_opt_set_int(_sws, "sws_flags", (int)SwsFlags.SWS_BILINEAR, 0), "sws_flags");
+                Check(ffmpeg.av_opt_set_int(_sws, "sws_flags", (int)YuvColor.EncodeFlags, 0), "sws_flags");
                 Check(ffmpeg.av_opt_set_int(_sws, "threads", threads, 0), "threads");
                 Check(ffmpeg.sws_init_context(_sws, null, null), "sws_init_context");
+                YuvColor.ApplyEncode(_sws);
 
                 _src = ffmpeg.av_frame_alloc();
                 if (_src == null)
@@ -119,6 +117,7 @@ namespace FlickSnap.VideoSDK.Media
             // avcodec_send_frame (libx264, nvenc.c, amfenc.c and videotoolboxenc.c all memcpy
             // system-memory frames), so in practice it is a refcount check.
             Check(ffmpeg.av_frame_make_writable(dst.Frame), "av_frame_make_writable");
+            YuvColor.TagFrame(dst.Frame);
 
             // The extent the rows actually occupy, not rowBytes * height: the last row carries
             // no pitch padding (a D3D12 readback footprint is RowPitch * (rows - 1) + rowSize,

@@ -806,7 +806,7 @@ namespace FlickSnap.VideoSDK.Tests
         /// <summary>The zero-copy path end to end on this machine (a shareable Direct3D 12 ring
         /// and NVENC; skips without either) against the readback path with the same encoder:
         /// both must decode to the same pictures. The two convert BGRA→NV12 with different
-        /// implementations (the GPU video processor, swscale) under the same BT.601 matrix, and
+        /// implementations (the GPU video processor, swscale) under the same BT.709 matrix, and
         /// NVENC then encodes each, so the gate is the statistical one the GPU/CPU test uses —
         /// a misplaced, mistimed, flipped or mis-converted frame trips it by a wide margin.</summary>
         [Fact]

@@ -231,6 +231,20 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
+        public void Cancelled_frame_returns_its_buffer_without_publishing()
+        {
+            using var sink = new PooledFrameSink();
+
+            var target = sink.BeginFrame(4, 4);
+            sink.CancelFrame(in target);
+
+            Assert.False(sink.TryAcquireLatest(out _));
+            var next = sink.BeginFrame(4, 4);
+            Assert.Equal(target.Address, next.Address);
+            sink.CancelFrame(in next);
+        }
+
+        [Fact]
         public void Sink_acquired_frame_buffer_is_not_reused_while_held()
         {
             using var sink = new PooledFrameSink();

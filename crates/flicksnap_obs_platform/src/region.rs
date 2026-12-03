@@ -46,10 +46,7 @@ impl From<Rect> for ScreenRect {
 #[derive(Debug, Clone)]
 pub struct RegionPlan {
     /// Canvas size in capture PIXELS: the region size × the densest
-    /// intersected display's scale, the width rounded down to a multiple of 4
-    /// (min 4) and the height to even (min 2) — the alignment libobs gives the
-    /// output, so an uncapped output is the canvas itself (see
-    /// [`compute_output_size`]).
+    /// intersected display's scale, rounded down to even dimensions (min 2).
     pub canvas: (u32, u32),
     /// Canvas pixels per capture-space unit — the max `MonitorInfo::scale`
     /// among the intersected displays. 1.0 on Windows.
@@ -101,7 +98,7 @@ pub fn parse_region(s: &str) -> Result<Rect, RegionError> {
     Ok(rect.into())
 }
 
-/// Canvas = region × canvas scale (width a multiple of 4, height even); one item per monitor
+/// Canvas = region × canvas scale (forced even, min 2); one item per monitor
 /// whose bounds intersect the region. Region and monitor bounds are in the
 /// §1.1 capture coordinate space (Windows: physical px; macOS: CG points);
 /// the canvas scale — the max `MonitorInfo::scale` among intersected displays
@@ -137,20 +134,24 @@ pub fn plan_region(region: Rect, monitors: &[MonitorInfo]) -> Result<RegionPlan,
         })
         .collect();
 
-    // The width drops to a multiple of 4, not just to even: libobs masks the
-    // OUTPUT width to a multiple of 4 (`compute_output_size`), and an output
-    // narrower than the canvas is a resample of every frame — a 1018-wide
-    // canvas recorded at 1016 smears every column of text. Up to 3 px off the
-    // right edge of the region are dropped instead, so an uncapped recording
-    // is pixel for pixel. The height only has to be even (4:2:0 chroma), and
-    // libobs leaves an even output height alone.
-    let canvas_w = ((region.w as f64 * canvas_scale).round() as u32 & !3).max(4);
+    let canvas_w = ((region.w as f64 * canvas_scale).round() as u32 & !1).max(2);
     let canvas_h = ((region.h as f64 * canvas_scale).round() as u32 & !1).max(2);
     Ok(RegionPlan {
         canvas: (canvas_w, canvas_h),
         canvas_scale,
         items,
     })
+}
+
+/// Plans an encoded recording. Match libobs's output alignment on the canvas
+/// so an uncapped recording does not resample every frame.
+pub fn plan_recording_region(
+    region: Rect,
+    monitors: &[MonitorInfo],
+) -> Result<RegionPlan, RegionError> {
+    let mut plan = plan_region(region, monitors)?;
+    plan.canvas = compute_output_size(plan.canvas, 0, 0);
+    Ok(plan)
 }
 
 /// Single-pass aspect-preserving downscale: `s = min(1, max_w/w, max_h/h)`
@@ -528,14 +529,16 @@ mod tests {
     fn uncapped_output_is_the_canvas_itself() {
         let monitors = vec![mon(0, 0, 1920, 1080)];
         for (w, h) in [(1019, 717), (1018, 716), (1017, 3), (1016, 716), (5, 5), (2, 2)] {
-            let plan = plan_region(Rect { x: 342, y: 196, w, h }, &monitors).unwrap();
+            let plan = plan_recording_region(Rect { x: 342, y: 196, w, h }, &monitors).unwrap();
             assert_eq!(compute_output_size(plan.canvas, 0, 0), plan.canvas, "{w}x{h}");
             assert_eq!(plan.canvas.0 % 4, 0, "{w}x{h}");
             assert_eq!(plan.canvas.1 % 2, 0, "{w}x{h}");
             assert!(plan.canvas.0 <= w.max(4) && plan.canvas.0 + 3 >= w, "{w}x{h}");
         }
         // the recording that showed it: a 1019x717 selection
-        let plan = plan_region(Rect { x: 342, y: 196, w: 1019, h: 717 }, &monitors).unwrap();
+        let selection = Rect { x: 342, y: 196, w: 1019, h: 717 };
+        let plan = plan_recording_region(selection, &monitors).unwrap();
+        assert_eq!(plan_region(selection, &monitors).unwrap().canvas, (1018, 716));
         assert_eq!(plan.canvas, (1016, 716));
     }
 

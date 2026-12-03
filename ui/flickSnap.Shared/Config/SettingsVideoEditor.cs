@@ -109,6 +109,10 @@ namespace FlickSnap.Config
             set => Set(ref _windowMaximized, value);
         }
 
+        /// <summary>The preset a first render starts on: the recording is a master made at the
+        /// Studio CRF, so the render keeps that quality unless the user picks a smaller file.</summary>
+        public const RenderPreset DefaultRenderPreset = RenderPreset.BestQuality;
+
         /// <summary>The preset the Render flyout starts on — the row that is checked and focused
         /// when it opens, so Enter repeats the last render. <see cref="RenderPreset.Custom"/> when
         /// the last render came from the dialog, in which case the flyout focuses "More options…"
@@ -261,10 +265,10 @@ namespace FlickSnap.Config
         private double _sidebarWidth = 300;
         private string _windowBounds;
         private bool _windowMaximized;
-        private RenderPreset _lastRenderPreset = RenderPreset.Share;
-        // the Share preset's CRF: the dialog opens on the same quality the flyout's default row
+        private RenderPreset _lastRenderPreset = DefaultRenderPreset;
+        // the default preset's CRF: the dialog opens on the same quality the flyout's default row
         // would have rendered with, until the user changes it.
-        private int _customRenderCrf = (int)VideoQuality.Medium;
+        private int _customRenderCrf = (int)VideoQuality.High;
         private int _customRenderMaxHeight;
         private int _customRenderMaxFps;
         private bool _copyToClipboardAfterRender;

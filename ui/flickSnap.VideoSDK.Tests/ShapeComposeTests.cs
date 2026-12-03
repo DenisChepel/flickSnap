@@ -295,7 +295,7 @@ namespace FlickSnap.VideoSDK.Tests
         [Fact]
         public void A_four_sided_polygon_is_a_diamond()
         {
-            var (p, _) = OneShape(new ShapeContent { Kind = ShapeKind.Polygon, PolygonSides = 4, StrokeWidth = 6 }, Box(64, 64, 192, 192));
+            var (p, _) = OneShape(new ShapeContent { Kind = ShapeKind.Polygon, PolygonSides = 4, StrokeWidth = 6, StrokeColor = "#FFFF0000" }, Box(64, 64, 192, 192));
             var px = Render(p, 5 * Sec);
 
             Assert.True(IsRed(px, 128, 67), "top vertex");

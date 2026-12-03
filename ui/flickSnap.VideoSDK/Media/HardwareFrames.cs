@@ -15,8 +15,8 @@ namespace FlickSnap.VideoSDK.Media
     /// <para>Why NV12 rather than the BGRA the compositor draws: AMF's FFmpeg 7.1 encoder takes
     /// no RGB layout from a D3D11 frame at all, and NVENC given RGB converts it in the driver
     /// with a fixed BT.601-limited matrix and tags the stream so — a colour policy the
-    /// system-memory path does not share (the pipeline converts with swscale's BT.601 default
-    /// and leaves streams untagged). Converting to NV12 on the GPU under our own matrix keeps
+    /// system-memory path does not share (it writes BT.709 limited, see <see cref="YuvColor"/>).
+    /// Converting to NV12 on the GPU under our own matrix keeps
     /// every encoder, and the zero-copy and readback paths, on one policy, and NV12 is the
     /// hardware encoders' native layout besides (measured 5% faster than BGRA on NVENC).</para>
     /// </summary>

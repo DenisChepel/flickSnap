@@ -53,7 +53,7 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         /// <summary>The conversion as the writer's original single-threaded path did it: the
-        /// legacy API on a context from sws_getContext with the same flags.
+        /// legacy API on a context from sws_getContext with the same flags and matrix.
         /// <paramref name="dw"/>/<paramref name="dh"/> default to the source size (no scaling).</summary>
         private static unsafe byte[][] LegacyConvert(byte[] bgra, int rowBytes, int w, int h,
             int dw = 0, int dh = 0)
@@ -62,8 +62,9 @@ namespace FlickSnap.VideoSDK.Tests
             if (dh == 0) dh = h;
             using var dst = new Nv12Frame(dw, dh);
             var sws = ffmpeg.sws_getContext(w, h, AVPixelFormat.AV_PIX_FMT_BGRA, dw, dh,
-                AVPixelFormat.AV_PIX_FMT_NV12, (int)SwsFlags.SWS_BILINEAR, null, null, null);
+                AVPixelFormat.AV_PIX_FMT_NV12, (int)YuvColor.EncodeFlags, null, null, null);
             Assert.True(sws != null, "sws_getContext failed");
+            YuvColor.ApplyEncode(sws);
             try
             {
                 fixed (byte* src = bgra)
@@ -195,7 +196,8 @@ namespace FlickSnap.VideoSDK.Tests
             planar->height = h;
             Assert.True(ffmpeg.av_frame_get_buffer(planar, 0) >= 0);
             var sws = ffmpeg.sws_getContext(w, h, AVPixelFormat.AV_PIX_FMT_BGRA, w, h,
-                AVPixelFormat.AV_PIX_FMT_YUV420P, (int)SwsFlags.SWS_BILINEAR, null, null, null);
+                AVPixelFormat.AV_PIX_FMT_YUV420P, (int)YuvColor.EncodeFlags, null, null, null);
+            YuvColor.ApplyEncode(sws);
             try
             {
                 fixed (byte* src = bgra)

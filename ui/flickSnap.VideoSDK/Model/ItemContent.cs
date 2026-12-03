@@ -373,8 +373,9 @@ public enum ShapeDash
 /// </summary>
 public sealed class ShapeContent : ItemContent
 {
-    /// <summary>The image editor's default ink (its <c>ObjectColor</c>).</summary>
-    public const string DefaultStrokeColor = "#FFFF0000";
+    /// <summary>Draw on Screen's red (the first of its palette, <c>DrawPalette.Colors</c> in the
+    /// UI), so a shape added in the editor matches the ink drawn during the recording.</summary>
+    public const string DefaultStrokeColor = "#FFDF2828";
 
     /// <summary>What a bare entry reads with. A shape the editor adds is seeded from the output
     /// height instead (<c>EditorSession.AddShape</c>), the way a text card's size is.</summary>
@@ -391,7 +392,7 @@ public sealed class ShapeContent : ItemContent
     public const double MinLineStrokeWidth = 1;
 
     /// <summary>Red at 35%: with the red outline it makes a highlight box.</summary>
-    public const string DefaultFillColor = "#59FF0000";
+    public const string DefaultFillColor = "#59DF2828";
 
     public const double MinCornerRadius = 0;
 

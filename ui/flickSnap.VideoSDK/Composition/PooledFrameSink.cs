@@ -96,6 +96,12 @@ namespace FlickSnap.VideoSDK.Composition
             return new FrameTarget(buffer.Address, rowBytes, width, height, buffer);
         }
 
+        public void CancelFrame(in FrameTarget target)
+        {
+            if (target.Token is FrameBuffer buffer)
+                buffer.Return();
+        }
+
         public void CompleteFrame(in FrameTarget target, TimeSpan pts)
         {
             if (target.Token is not FrameBuffer buffer)

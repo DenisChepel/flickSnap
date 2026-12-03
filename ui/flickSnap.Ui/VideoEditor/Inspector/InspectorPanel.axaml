@@ -1964,7 +1964,7 @@
                     <!--  the well shares the text card's picker (see the code-behind)  -->
                     <DockPanel Classes="row">
                         <Panel Classes="dot" DockPanel.Dock="Left">
-                            <controls:ResetDefaultButton CurrentValue="{Binding ShapeStrokeColorHex, Mode=TwoWay}" DefaultValue="#FFFF0000" />
+                            <controls:ResetDefaultButton CurrentValue="{Binding ShapeStrokeColorHex, Mode=TwoWay}" DefaultValue="{x:Static model:ShapeContent.DefaultStrokeColor}" />
                         </Panel>
                         <TextBlock Classes="label" Text="Color" />
                         <Border
@@ -1985,13 +1985,13 @@
                                     VerticalAlignment="Center"
                                     BorderBrush="White"
                                     BorderThickness="1">
-                                    <Rectangle x:Name="shapeStrokeColorSwatch" Fill="Red" />
+                                    <Rectangle x:Name="shapeStrokeColorSwatch" Fill="#DF2828" />
                                 </Border>
                                 <TextBlock
                                     x:Name="txtShapeStrokeColorHex"
                                     VerticalAlignment="Center"
                                     Classes="dim"
-                                    Text="#FFFF0000" />
+                                    Text="#FFDF2828" />
                             </StackPanel>
                         </Border>
                     </DockPanel>
@@ -2024,7 +2024,7 @@
                           box under the red outline  -->
                     <DockPanel Classes="row" IsVisible="{Binding ShowShapeFillColor}">
                         <Panel Classes="dot" DockPanel.Dock="Left">
-                            <controls:ResetDefaultButton CurrentValue="{Binding ShapeFillColorHex, Mode=TwoWay}" DefaultValue="#59FF0000" />
+                            <controls:ResetDefaultButton CurrentValue="{Binding ShapeFillColorHex, Mode=TwoWay}" DefaultValue="{x:Static model:ShapeContent.DefaultFillColor}" />
                         </Panel>
                         <TextBlock Classes="label" Text="Color" />
                         <Border
@@ -2045,13 +2045,13 @@
                                     VerticalAlignment="Center"
                                     BorderBrush="White"
                                     BorderThickness="1">
-                                    <Rectangle x:Name="shapeFillColorSwatch" Fill="Red" />
+                                    <Rectangle x:Name="shapeFillColorSwatch" Fill="#59DF2828" />
                                 </Border>
                                 <TextBlock
                                     x:Name="txtShapeFillColorHex"
                                     VerticalAlignment="Center"
                                     Classes="dim"
-                                    Text="#59FF0000" />
+                                    Text="#59DF2828" />
                             </StackPanel>
                         </Border>
                     </DockPanel>

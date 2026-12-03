@@ -538,10 +538,10 @@ namespace FlickSnap.Interop
         internal static extern int flicksnap_gpu_readback_ring_drain_windows(FlickSnapGpuReadbackRing* ring, uint timeout_ms);
 
         /// <summary>
-        ///  Windows: opens the ring's shared slots and fences on the D3D11 twin, creates the BT.601
+        ///  Windows: opens the ring's shared slots and fences on the D3D11 twin, creates the BT.709
         ///  limited-range video processor, and self-checks it: one known colour through the whole zero-copy
         ///  path (slot 0 cleared on the direct queue, submitted for the shared protocol, converted into a
-        ///  fresh texture, read back and compared at three points with BT.601 limited range, tolerance 4,
+        ///  fresh texture, read back and compared at three points with BT.709 limited range, tolerance 4,
         ///  each fence wait bounded at 30 s). Slot 0 must be idle and is idle again on every outcome
         ///  (released when the consumed signal was queued, abandoned otherwise), so a caller that falls back
         ///  carries on with readback over the same ring.
@@ -557,8 +557,8 @@ namespace FlickSnap.Interop
         ///
         ///  Thread: any thread.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "flicksnap_gpu_nv12_converter_create_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern int flicksnap_gpu_nv12_converter_create_windows(FlickSnapGpuDevice* device, FlickSnapGpuReadbackRing* ring, FlickSnapGpuNv12Converter** out_converter);
+        [DllImport(__DllName, EntryPoint = "flicksnap_gpu_nv12_converter_create_bt709_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int flicksnap_gpu_nv12_converter_create_bt709_windows(FlickSnapGpuDevice* device, FlickSnapGpuReadbackRing* ring, FlickSnapGpuNv12Converter** out_converter);
 
         /// <summary>
         ///  Windows: converts shared `slot` (ready at `fence_value`, from the ring's shared submit) into

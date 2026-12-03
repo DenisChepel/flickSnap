@@ -49,5 +49,8 @@ namespace FlickSnap.VideoSDK.Playback
         /// </summary>
         FrameTarget BeginFrame(int width, int height);
         void CompleteFrame(in FrameTarget target, TimeSpan pts);
+
+        /// <summary>Releases a target on the present thread without publishing it.</summary>
+        void CancelFrame(in FrameTarget target);
     }
 }

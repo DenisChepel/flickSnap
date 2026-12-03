@@ -35,6 +35,10 @@ namespace FlickSnap.VideoSDK.Tests
         {
             public AVCodecID VideoCodecId;
             public AVPixelFormat VideoPixelFormat;
+            public AVColorSpace VideoColorSpace;
+            public AVColorRange VideoColorRange;
+            public AVColorPrimaries VideoColorPrimaries;
+            public AVColorTransferCharacteristic VideoColorTransfer;
             public int VideoStreams;
             public int AudioStreams;
             public AVCodecID AudioCodecId;
@@ -63,6 +67,10 @@ namespace FlickSnap.VideoSDK.Tests
                         facts.VideoStreams++;
                         facts.VideoCodecId = par->codec_id;
                         facts.VideoPixelFormat = (AVPixelFormat)par->format;
+                        facts.VideoColorSpace = par->color_space;
+                        facts.VideoColorRange = par->color_range;
+                        facts.VideoColorPrimaries = par->color_primaries;
+                        facts.VideoColorTransfer = par->color_trc;
                     }
                     else if (par->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
                     {
@@ -205,6 +213,11 @@ namespace FlickSnap.VideoSDK.Tests
                 Assert.Equal(1, raw.VideoStreams);
                 Assert.Equal(AVCodecID.AV_CODEC_ID_H264, raw.VideoCodecId);
                 Assert.Equal(AVPixelFormat.AV_PIX_FMT_YUV420P, raw.VideoPixelFormat);
+                // the matrix Nv12Converter writes, tagged so players read it back the same way
+                Assert.Equal(AVColorSpace.AVCOL_SPC_BT709, raw.VideoColorSpace);
+                Assert.Equal(AVColorRange.AVCOL_RANGE_MPEG, raw.VideoColorRange);
+                Assert.Equal(AVColorPrimaries.AVCOL_PRI_BT709, raw.VideoColorPrimaries);
+                Assert.Equal(AVColorTransferCharacteristic.AVCOL_TRC_BT709, raw.VideoColorTransfer);
                 Assert.Equal(1, raw.AudioStreams);
                 Assert.Equal(AVCodecID.AV_CODEC_ID_AAC, raw.AudioCodecId);
                 Assert.Equal(Rate, raw.AudioSampleRate);

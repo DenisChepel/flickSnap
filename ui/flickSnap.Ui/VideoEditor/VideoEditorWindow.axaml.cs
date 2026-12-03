@@ -2308,8 +2308,8 @@ namespace FlickSnap.UI.VideoEditor
             RenderFrameRate.Describe(RenderFrameRate.Resolve(_editor?.Project, maxFps));
 
         /// <summary>The preset that will render when the flyout is opened and Enter is
-        /// pressed — what was rendered last, defaulting to Share.</summary>
-        private static RenderPreset LastRenderPreset => Settings?.LastRenderPreset ?? RenderPreset.Share;
+        /// pressed — what was rendered last, defaulting to <see cref="SettingsVideoEditor.DefaultRenderPreset"/>.</summary>
+        private static RenderPreset LastRenderPreset => Settings?.LastRenderPreset ?? SettingsVideoEditor.DefaultRenderPreset;
 
         private void SyncRenderPresetChecks()
         {
@@ -2464,7 +2464,7 @@ namespace FlickSnap.UI.VideoEditor
             Settings.RenderUserPresets = UserPresets.Where(p => !ReferenceEquals(p, preset)).ToList();
             if (Settings.LastRenderPreset == RenderPreset.User && Settings.LastUserRenderPresetId == preset.Id)
             {
-                Settings.LastRenderPreset = RenderPreset.Share;
+                Settings.LastRenderPreset = SettingsVideoEditor.DefaultRenderPreset;
                 Settings.LastUserRenderPresetId = null;
             }
             TrySaveSettings();

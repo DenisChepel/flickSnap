@@ -100,6 +100,11 @@ namespace FlickSnap.VideoSDK.Tests
                 }
             }
 
+            public void CancelFrame(in FrameTarget target)
+            {
+                // The sink owns one reusable buffer until disposal.
+            }
+
             public void CompleteFrame(in FrameTarget target, TimeSpan pts)
             {
                 lock (_sync)

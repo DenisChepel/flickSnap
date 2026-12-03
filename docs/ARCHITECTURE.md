@@ -99,6 +99,8 @@ flicksnap_obs_sys          -> libobs built from the crates/obs-studio submodule 
      - the audio master clock and mic capture live in `Audio/`.
   3. Export runs `flickSnap.VideoRender` as a job (`RenderJob`). The child reads project JSON
      or legacy render arguments via `RenderArgsCompat`. GIF export runs `flicksnap_vid2gif`.
+     The video compositor exports SDR BT.709. It rejects HDR and BT.2020 sources that need
+     tone mapping or gamut conversion.
 - **Upload.** `ui/flickSnap.Upload`: one `*UploadProvider` per service (S3, Azure,
   Cloudflare R2, Backblaze, Imgur, the flickSnap relay, ...) over `UploadProviderBase`, routed by
   `UploadRouting`. The shell extension adds the Explorer entry. The relay server is not in this

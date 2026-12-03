@@ -47,6 +47,7 @@ namespace FlickSnap.VideoSDK.Thumbs
         private AVFrame* _frame;
         private AVPacket* _pkt;
         private SwsContext* _sws;
+        private YuvColor.State _swsColor; // what _sws was last pointed at (YuvColor.ApplyDecode)
 
         private readonly AVRational _timeBase;
         private readonly long _startTimeTicks;
@@ -348,6 +349,7 @@ namespace FlickSnap.VideoSDK.Thumbs
                     null, null, null);
                 if (_sws == null)
                     throw new InvalidOperationException("sws_getCachedContext failed for format " + _frame->format);
+                YuvColor.ApplyDecode(_sws, _frame, ref _swsColor);
 
                 for (uint i = 0; i < 4; i++)
                 {

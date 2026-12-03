@@ -307,7 +307,7 @@ mod harness {
             last_error()
         );
         let mut converter: *mut FlickSnapGpuNv12Converter = ptr::null_mut();
-        let status = unsafe { flicksnap_gpu_nv12_converter_create_windows(device, ring, &mut converter) };
+        let status = unsafe { flicksnap_gpu_nv12_converter_create_bt709_windows(device, ring, &mut converter) };
         if status == S::Capability as i32 {
             println!("skipping: this GPU cannot run the NV12 converter ({})", last_error());
             unsafe {

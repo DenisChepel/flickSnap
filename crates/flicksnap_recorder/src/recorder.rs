@@ -445,7 +445,7 @@ impl Recorder {
                 items: Vec::new(),
             }
         } else {
-            match region::plan_region(capture_region, &monitors) {
+            match region::plan_recording_region(capture_region, &monitors) {
                 Ok(p) => p,
                 Err(e) => fail_args(e),
             }

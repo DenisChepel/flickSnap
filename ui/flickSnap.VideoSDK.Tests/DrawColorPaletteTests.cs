@@ -27,6 +27,18 @@ namespace FlickSnap.VideoSDK.Tests;
 [Collection(HeadlessApp.Collection)]
 public class DrawColorPaletteTests
 {
+    /// <summary>A shape added in the video editor is drawn in the same red as the ink drawn on
+    /// screen during the recording, at full strength for its outline and see-through for its fill.</summary>
+    [Fact]
+    public void The_editor_shape_defaults_are_draw_on_screens_red()
+    {
+        var red = DrawPalette.Colors[DrawPalette.DefaultColorIndex];
+        Assert.Equal(Color.FromArgb(0xFF, red.R, red.G, red.B), Color.Parse(Model.ShapeContent.DefaultStrokeColor));
+        var fill = Color.Parse(Model.ShapeContent.DefaultFillColor);
+        Assert.Equal((red.R, red.G, red.B), (fill.R, fill.G, fill.B));
+        Assert.Equal(0x59, fill.A);
+    }
+
     [Theory]
     [InlineData(100, 110, 38, 175)]
     [InlineData(30, 40, 0, 105)]

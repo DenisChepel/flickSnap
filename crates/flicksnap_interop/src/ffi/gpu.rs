@@ -513,10 +513,10 @@ pub unsafe extern "C" fn flicksnap_gpu_readback_ring_drain_windows(ring: *mut Fl
     })
 }
 
-/// Windows: opens the ring's shared slots and fences on the D3D11 twin, creates the BT.601
+/// Windows: opens the ring's shared slots and fences on the D3D11 twin, creates the BT.709
 /// limited-range video processor, and self-checks it: one known colour through the whole zero-copy
 /// path (slot 0 cleared on the direct queue, submitted for the shared protocol, converted into a
-/// fresh texture, read back and compared at three points with BT.601 limited range, tolerance 4,
+/// fresh texture, read back and compared at three points with BT.709 limited range, tolerance 4,
 /// each fence wait bounded at 30 s). Slot 0 must be idle and is idle again on every outcome
 /// (released when the consumed signal was queued, abandoned otherwise), so a caller that falls back
 /// carries on with readback over the same ring.
@@ -532,12 +532,12 @@ pub unsafe extern "C" fn flicksnap_gpu_readback_ring_drain_windows(ring: *mut Fl
 ///
 /// Thread: any thread.
 #[no_mangle]
-pub unsafe extern "C" fn flicksnap_gpu_nv12_converter_create_windows(
+pub unsafe extern "C" fn flicksnap_gpu_nv12_converter_create_bt709_windows(
     device: *mut FlickSnapGpuDevice,
     ring: *mut FlickSnapGpuReadbackRing,
     out_converter: *mut *mut FlickSnapGpuNv12Converter,
 ) -> i32 {
-    panic::guard("flicksnap_gpu_nv12_converter_create_windows", || {
+    panic::guard("flicksnap_gpu_nv12_converter_create_bt709_windows", || {
         #[cfg(windows)]
         {
             let device = live::<d3d::DeviceInner, _>(device, "device")?;
@@ -549,7 +549,7 @@ pub unsafe extern "C" fn flicksnap_gpu_nv12_converter_create_windows(
         #[cfg(not(windows))]
         {
             let _ = (device, ring, out_converter);
-            Err(windows_only("flicksnap_gpu_nv12_converter_create_windows"))
+            Err(windows_only("flicksnap_gpu_nv12_converter_create_bt709_windows"))
         }
     })
 }

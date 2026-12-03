@@ -1,5 +1,5 @@
 //! The Direct3D 11 half of the zero-copy encode path: the readback ring's slot textures and fences
-//! opened on the Direct3D 11 twin device, a video processor configured to convert BGRA to BT.601
+//! opened on the Direct3D 11 twin device, a video processor configured to convert BGRA to BT.709
 //! limited-range NV12, and the NV12 textures FFmpeg hands to NVENC or AMF.
 //!
 //! This is the native half `D3D11EncodeBridge.cs` ran in C# before this move, step for step:
@@ -15,7 +15,7 @@
 //!   so nothing is queued.
 //!
 //! Creation ends with the conversion self-check (one known colour through slot 0, converted and
-//! compared with BT.601 limited range), so one call builds a converter that is known to produce
+//! compared with BT.709 limited range), so one call builds a converter that is known to produce
 //! the right colours, the way the readback ring's creation ends with its own self-check.
 //!
 //! The encoder textures live in a crate-global registry keyed by the raw `ID3D11Texture2D*` that
@@ -59,35 +59,36 @@ use crate::platform::windows::gpu::{capability_error, missing_object, FreeThread
 use crate::platform::windows::os_error;
 
 /// `D3D11_VIDEO_PROCESSOR_COLOR_SPACE` is a bitfield the windows crate models as one `u32`. Field
-/// order, LSB first: `Usage:1`, `RGB_Range:1`, `YCbCr_Matrix:1` (0 is BT.601), `YCbCr_xvYCC:1`,
-/// `Nominal_Range:2`, `Reserved:26`. The input stream: `Usage = 1` (video processing), full-range
-/// RGB, BT.601. These are the values the C# `D3D11Backend.ColorSpace*` constants spelled; the
-/// conversion self-check and `converter_blit_matches_bt601_limited` confirm them on hardware.
+/// order, LSB first: `Usage:1`, `RGB_Range:1`, `YCbCr_Matrix:1` (0 is BT.601, 1 BT.709),
+/// `YCbCr_xvYCC:1`, `Nominal_Range:2`, `Reserved:26`. The input stream: `Usage = 1` (video
+/// processing), full-range RGB; its matrix bit means nothing for RGB. The conversion self-check and
+/// `converter_blit_matches_bt709_limited` confirm the words on hardware.
 const COLOR_SPACE_STREAM: u32 = 0x1;
 
-/// The output surface: `Usage = 1` and `Nominal_Range = 1` (16 to 235) in bits 4 and 5, the
-/// limited range the readback path's swscale also produces.
-const COLOR_SPACE_OUTPUT: u32 = 0x1 | (1 << 4);
+/// The output surface: `Usage = 1`, `YCbCr_Matrix = 1` (BT.709) and `Nominal_Range = 1` (16 to
+/// 235) in bits 4 and 5: the matrix and range the readback path's swscale also writes
+/// (`YuvColor` in the VideoSDK) and the encoder tags the stream with.
+const COLOR_SPACE_OUTPUT: u32 = 0x1 | (1 << 2) | (1 << 4);
 
 /// What the converter's destroy allows its own drain: two seconds. The ordered C# path drains with
 /// the full fence timeout first, so this only bounds a `SafeHandle` finalizer on a hung GPU.
 const DESTROY_DRAIN_TIMEOUT_MS: u32 = 2_000;
 
-/// The conversion self-check's colour. BT.601 limited gives Y 100.5, U 94.1, V 191.6; BT.709 would
-/// give Y 91 and full range V 200, both well outside the tolerance.
+/// The conversion self-check's colour. BT.709 limited gives Y 91.2, U 100.7, V 190.7; BT.601 would
+/// give Y 100.5 and U 94.1, and full range V 200, all well outside the tolerance.
 const SELF_CHECK_RGB: [u8; 3] = [200, 60, 30];
 
-/// How far a self-check sample may sit from the BT.601-limited value: rounding and the video
+/// How far a self-check sample may sit from the BT.709-limited value: rounding and the video
 /// processor's arithmetic account for a level or two.
 const SELF_CHECK_TOLERANCE: f64 = 4.0;
 
-/// The BT.601 limited-range NV12 samples `(Y, U, V)` of an opaque sRGB colour: what swscale's
-/// default produces on the readback path, and what the video processor is configured to produce.
-pub(crate) fn bt601_limited(rgb: [u8; 3]) -> (f64, f64, f64) {
+/// The BT.709 limited-range NV12 samples `(Y, U, V)` of an opaque sRGB colour: what swscale
+/// produces on the readback path, and what the video processor is configured to produce.
+pub(crate) fn bt709_limited(rgb: [u8; 3]) -> (f64, f64, f64) {
     let (r, g, b) = (f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2]));
-    let ey = 0.299 * r + 0.587 * g + 0.114 * b;
-    let eu = (b - ey) / 1.772; // 0.5 / (1 - Kb)
-    let ev = (r - ey) / 1.402; // 0.5 / (1 - Kr)
+    let ey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let eu = (b - ey) / 1.8556; // 2 (1 - Kb)
+    let ev = (r - ey) / 1.5748; // 2 (1 - Kr)
     (16.0 + 219.0 * ey / 255.0, 128.0 + 224.0 * eu / 255.0, 128.0 + 224.0 * ev / 255.0)
 }
 
@@ -373,7 +374,7 @@ impl ConverterInner {
 
     /// The conversion self-check creation ends with: slot 0 cleared to a known colour, submitted
     /// for the shared protocol, converted into a fresh texture, read back and compared at three
-    /// points with the BT.601-limited expectation. On any failure slot 0 is left idle
+    /// points with the BT.709-limited expectation. On any failure slot 0 is left idle
     /// (`RingInner::recover_shared_slot`), so the caller carries on with readback over the same
     /// ring. Samples off the expectation are `FLICKSNAP_E_OS`: the GPU has every capability and still
     /// converts wrongly, which must fail the suite rather than skip it.
@@ -431,7 +432,7 @@ impl ConverterInner {
         let mut y = vec![0u8; w * h];
         let mut uv = vec![0u8; w * h / 2];
         self.read(texture, &mut y, &mut uv)?;
-        let (ey, eu, ev) = bt601_limited(SELF_CHECK_RGB);
+        let (ey, eu, ev) = bt709_limited(SELF_CHECK_RGB);
         for (px, py) in [(0, 0), (w - 1, h - 1), (w / 2, h / 2)] {
             let ys = y[py * w + px];
             let us = uv[(py / 2) * w + (px / 2) * 2];
@@ -445,7 +446,7 @@ impl ConverterInner {
                     0,
                     format!(
                         "the video processor produced YUV ({ys},{us},{vs}) at ({px},{py}) for RGB ({r},{g},{b}), \
-                         expected BT.601 limited ({ey:.0},{eu:.0},{ev:.0})"
+                         expected BT.709 limited ({ey:.0},{eu:.0},{ev:.0})"
                     ),
                 ));
             }
@@ -651,7 +652,7 @@ fn check_format(enumerator: &ID3D11VideoProcessorEnumerator, format: DXGI_FORMAT
     }
 }
 
-/// The seven settings, in the order the C# bridge applied them: full-range RGB in, BT.601 limited
+/// The seven settings, in the order the C# bridge applied them: full-range RGB in, BT.709 limited
 /// YCbCr out, one progressive stream covering the whole frame, no driver enhancements. None of the
 /// setters reports a status; a value the driver dislikes surfaces at the blit, which is what the
 /// self-check is for.
@@ -708,19 +709,19 @@ mod tests {
     #[test]
     fn colour_space_words_are_the_documented_bits() {
         assert_eq!(COLOR_SPACE_STREAM, 0b00_0001);
-        assert_eq!(COLOR_SPACE_OUTPUT, 0b01_0001);
+        assert_eq!(COLOR_SPACE_OUTPUT, 0b01_0101);
     }
 
     #[test]
-    fn bt601_limited_matches_the_documented_samples() {
-        let (y, u, v) = bt601_limited([200, 60, 30]);
+    fn bt709_limited_matches_the_documented_samples() {
+        let (y, u, v) = bt709_limited([200, 60, 30]);
         assert!(
-            (y - 100.5).abs() < 0.1 && (u - 94.1).abs() < 0.1 && (v - 191.6).abs() < 0.1,
+            (y - 91.2).abs() < 0.1 && (u - 100.7).abs() < 0.1 && (v - 190.7).abs() < 0.1,
             "{y} {u} {v}"
         );
-        let (y, u, v) = bt601_limited([255, 255, 255]);
+        let (y, u, v) = bt709_limited([255, 255, 255]);
         assert!((y - 235.0).abs() < 1e-9 && (u - 128.0).abs() < 1e-9 && (v - 128.0).abs() < 1e-9);
-        let (y, _, _) = bt601_limited([0, 0, 0]);
+        let (y, _, _) = bt709_limited([0, 0, 0]);
         assert!((y - 16.0).abs() < 1e-9);
     }
 
@@ -803,8 +804,8 @@ mod tests {
     }
 
     #[test]
-    fn converter_blit_matches_bt601_limited() {
-        let Some((_device, ring, converter)) = converter_or_skip("converter_blit_matches_bt601_limited") else {
+    fn converter_blit_matches_bt709_limited() {
+        let Some((_device, ring, converter)) = converter_or_skip("converter_blit_matches_bt709_limited") else {
             return;
         };
         let texture = converter.acquire().expect("an NV12 texture");
@@ -829,7 +830,7 @@ mod tests {
         converter
             .read(texture, &mut y, &mut uv)
             .expect("read");
-        let (ey, eu, ev) = bt601_limited([30, 140, 220]);
+        let (ey, eu, ev) = bt709_limited([30, 140, 220]);
         for (x, row) in [(0usize, 0usize), (w - 2, h - 2), (w / 2, h / 2)] {
             let (sy, su, sv) = (
                 f64::from(y[row * w + x]),

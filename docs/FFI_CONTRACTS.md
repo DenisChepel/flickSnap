@@ -102,6 +102,10 @@ result on one side proves nothing about the other. Match by exact name:
   - mapped readback memory is valid only until the slot's next begin;
   - textures from `AcquireTexture` are owned by the crate until `ReleaseTexture`, and FFmpeg
     never releases them;
+  - `flicksnap_gpu_nv12_converter_create_bt709_windows` creates a BT.709 limited-range
+    converter. The named export is part of the ABI hash, so libraries with the previous BT.601
+    converter are rejected. The readback path and encoder tags use the same matrix
+    (`YuvColor` in VideoSDK); change both paths and the self-check together;
   - `flicksnap_gpu_d3d11_device_acquire_windows` returns an AddRef'd device that FFmpeg
     releases.
 - **Platform arms:** every export exists on every target. The off-OS arm returns

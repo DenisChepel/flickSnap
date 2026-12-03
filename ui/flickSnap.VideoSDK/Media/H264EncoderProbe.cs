@@ -270,6 +270,9 @@ namespace FlickSnap.VideoSDK.Media
             ctx->width = width;
             ctx->height = height;
             ctx->pix_fmt = AVPixelFormat.AV_PIX_FMT_NV12;
+            // the matrix every input path writes (Nv12Converter, the Direct3D 11 bridge), in the
+            // stream's VUI so players read it back with the same one
+            YuvColor.TagEncoder(ctx);
             if (hardwareFrames != null)
             {
                 if (hardwareFrames.Width != width || hardwareFrames.Height != height)

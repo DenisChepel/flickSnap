@@ -169,8 +169,8 @@ fn windows_exports_are_unsupported_off_windows() {
                 flicksnap_gpu_readback_ring_drain_windows(ring, 0),
             ),
             (
-                "flicksnap_gpu_nv12_converter_create_windows",
-                flicksnap_gpu_nv12_converter_create_windows(device, ring, &mut converter_out),
+                "flicksnap_gpu_nv12_converter_create_bt709_windows",
+                flicksnap_gpu_nv12_converter_create_bt709_windows(device, ring, &mut converter_out),
             ),
             (
                 "flicksnap_gpu_nv12_converter_convert_windows",

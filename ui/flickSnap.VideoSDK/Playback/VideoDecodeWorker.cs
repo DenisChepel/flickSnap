@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using FlickSnap.VideoSDK.Media;
 using FFmpeg.AutoGen.Abstractions;
 
 namespace FlickSnap.VideoSDK.Playback
@@ -47,16 +48,12 @@ namespace FlickSnap.VideoSDK.Playback
         private AVFrame* _heldSeekFrame; // newest at-or-before-target frame during an exact seek
         private long _heldSeekTicks = long.MinValue;
         private AVPacket* _pkt;
-        private SwsContext* _sws;
+        // the preview shows its frames: chroma interpolated, as the rendered file plays back
+        private readonly BgraConverter _converter = new BgraConverter(display: true);
+        private int _convertFailureLogged;
         private AVCodecContext_get_format _getFormatDelegate; // rooted for the codec's lifetime
         private bool _isHw;
         private int _consecutiveErrors;
-
-        // reused pointer arrays for sws_scale (no per-frame allocation)
-        private readonly byte*[] _srcData = new byte*[4];
-        private readonly int[] _srcStride = new int[4];
-        private readonly byte*[] _dstData = new byte*[4];
-        private readonly int[] _dstStride = new int[4];
 
         private Thread _decodeThread;
         private Thread _presentThread;
@@ -614,21 +611,23 @@ namespace FlickSnap.VideoSDK.Playback
 
             long c0 = Stopwatch.GetTimestamp();
 
-            _sws = ffmpeg.sws_getCachedContext(_sws, srcW, srcH, (AVPixelFormat)frame->format,
-                dstW, dstH, AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_BILINEAR, null, null, null);
-
-            for (uint i = 0; i < 4; i++)
+            bool converted = false;
+            try
             {
-                _srcData[i] = frame->data[i];
-                _srcStride[i] = frame->linesize[i];
+                _converter.Convert(frame, target.Address, target.RowBytes, dstW, dstH);
+                converted = true;
             }
-
-            _dstData[0] = (byte*)target.Address;
-            _dstStride[0] = target.RowBytes;
-            _dstData[1] = _dstData[2] = _dstData[3] = null;
-            _dstStride[1] = _dstStride[2] = _dstStride[3] = 0;
-
-            ffmpeg.sws_scale(_sws, _srcData, _srcStride, 0, srcH, _dstData, _dstStride);
+            catch (InvalidOperationException ex)
+            {
+                if (Interlocked.Exchange(ref _convertFailureLogged, 1) == 0)
+                    Debug.WriteLine($"VideoDecodeWorker: cannot convert stream {_streamIndex} to BGRA: {ex.Message}");
+                return;
+            }
+            finally
+            {
+                if (!converted)
+                    sink.CancelFrame(in target);
+            }
 
             Interlocked.Add(ref _convertTicks, Stopwatch.GetTimestamp() - c0);
 
@@ -697,11 +696,7 @@ namespace FlickSnap.VideoSDK.Playback
 
             CloseDecoder();
 
-            if (_sws != null)
-            {
-                ffmpeg.sws_freeContext(_sws);
-                _sws = null;
-            }
+            _converter.Dispose();
 
             if (_decFrame != null)
             {

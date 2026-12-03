@@ -525,7 +525,7 @@
                     Margin="0,0,8,0"
                     VerticalAlignment="Center"
                     Click="actualSize_Click"
-                    Content="100%"
+                    Content="{loc:T Video_PreviewActualSize}"
                     Foreground="White"
                     IsVisible="False"
                     ToolTip.Tip="{loc:T Video_PreviewActualSizeTip}" />
