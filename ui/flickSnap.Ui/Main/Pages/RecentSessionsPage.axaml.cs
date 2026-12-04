@@ -77,13 +77,6 @@ namespace FlickSnap.UI
         private readonly CollapsingSegmentedBar _filterBar;
         private RecentFilter _filter = RecentFilter.All;
 
-        // the row to re-select after a rebuild; see RebuildGroups.
-        private SessionInfo _focusedSession;
-
-        // guards the fan-out in SessionSelectionChanged, which clears every other group's ListBox
-        // and so re-enters this handler once per group.
-        private bool _syncingSelection;
-
         // the newest session already auto-selected, so that only happens once per created session
         // (static: the page is rebuilt whenever the Recent tab is re-created).
         private static SessionInfo _autoSelected;
@@ -98,6 +91,8 @@ namespace FlickSnap.UI
             DataContext = this;
 
             _filterBar = BuildFilterBar();
+            _header = BuildHeader();
+            HookSelectionInput();
 
             // regrouping is throttled to 250 ms (decision table #52 / §6) because
             // TrulyObservableCollection raises Reset for every item property change.
@@ -111,8 +106,9 @@ namespace FlickSnap.UI
             RebuildGroups();
         }
 
-        /// <summary>The filter strip, shown by the window to the right of the "Recent" title.</summary>
-        public Control HeaderContent => _filterBar;
+        /// <summary>The filter strip (and, while several rows are selected, the button that deletes
+        /// them), shown by the window to the right of the "Recent" title.</summary>
+        public Control HeaderContent => _header;
 
         private CollapsingSegmentedBar BuildFilterBar()
         {
@@ -316,6 +312,9 @@ namespace FlickSnap.UI
 
             var rows = OrderWithLinkedEntries(sessions);
 
+            // a row the rebuild dropped (deleted, or hidden by the filter) leaves the selection too
+            PruneSelection(rows.Select(r => r.Session));
+
             Groups.Clear();
             UpdateEmptyState(rows.Count);
 
@@ -337,8 +336,8 @@ namespace FlickSnap.UI
             // every group (and so every ListBox, and so every selection) is thrown away here, and
             // TrulyObservableCollection raises Reset for any session property change — without this
             // the selected row silently deselects itself moments after the user picked it.
-            if (_focusedSession != null)
-                Dispatcher.UIThread.Post(() => TrySelectSession(_focusedSession, scrollIntoView: false), DispatcherPriority.Loaded);
+            if (_selected.Count > 0)
+                Dispatcher.UIThread.Post(RestoreSelection, DispatcherPriority.Loaded);
         }
 
         /// <summary>One row of the list: the entry, and the timestamp its whole chain is grouped
@@ -482,7 +481,7 @@ namespace FlickSnap.UI
             if (session == null)
                 return;
 
-            _focusedSession = session;
+            SelectOnly(session);
             _pulseSession = session;
 
             // the app is walking the user to this entry, so a filter that hides it has to give way —
@@ -501,8 +500,9 @@ namespace FlickSnap.UI
             Dispatcher.UIThread.Post(() => TrySelectSession(session, scrollIntoView: true), DispatcherPriority.Loaded);
         }
 
-        /// <summary>Selects <paramref name="session"/> in whichever group's ListBox holds it. Returns
-        /// false when it is on no list (deleted, or not grouped yet).</summary>
+        /// <summary>Writes the page's selection into the lists and finds the ListBox holding
+        /// <paramref name="session"/>, to pulse and scroll to it. Returns false when it is on no list
+        /// (deleted, or not grouped yet).</summary>
         private bool TrySelectSession(SessionInfo session, bool scrollIntoView)
         {
             if (session == null)
@@ -510,12 +510,12 @@ namespace FlickSnap.UI
 
             try
             {
-                foreach (var listBox in this.GetVisualDescendants().OfType<ListBox>())
+                ApplySelectionToLists();
+
+                foreach (var listBox in SessionLists())
                 {
                     if (listBox.ItemsSource?.OfType<SessionInfo>().Any(s => ReferenceEquals(s, session)) != true)
                         continue;
-
-                    listBox.SelectedItem = session;
 
                     // a rebuild is pending: it throws these containers away, and with them any
                     // animation running on one. Its own re-select lands here again once it is done.
@@ -610,33 +610,6 @@ namespace FlickSnap.UI
                     System.Diagnostics.Debug.WriteLine("Pulse selection failed: " + ex);
                 }
             }, DispatcherPriority.Loaded);
-        }
-
-        private void SessionSelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (sender is not ListBox list || list.SelectedItem is not SessionInfo session)
-                return;
-
-            _focusedSession = session;
-
-            // each date group is its own ListBox, so "SelectionMode=Single" is only single *within* a
-            // group — the page has to clear the others itself to keep one selected row overall.
-            if (_syncingSelection)
-                return;
-
-            _syncingSelection = true;
-            try
-            {
-                foreach (var other in this.GetVisualDescendants().OfType<ListBox>())
-                {
-                    if (!ReferenceEquals(other, list))
-                        other.SelectedItem = null;
-                }
-            }
-            finally
-            {
-                _syncingSelection = false;
-            }
         }
 
         // group keys ported from the WPF TimeAgoConverter (PrettyTime approximated locally).
@@ -749,7 +722,14 @@ namespace FlickSnap.UI
         private async void DeleteItemClicked(object sender, RoutedEventArgs e)
         {
             var session = GetSessionFromEvent(sender);
-            if (session != null)
+            if (session == null)
+                return;
+
+            // the context menu of a row inside a multi-selection acts on the whole selection, as in
+            // Explorer; a row outside it (or on its own) is deleted alone.
+            if (_selected.Count > 1 && _selected.Contains(session))
+                await DeleteManyWithConfirmation(SelectedInRowOrder());
+            else
                 await DeleteWithConfirmation(session);
         }
 
@@ -977,8 +957,19 @@ namespace FlickSnap.UI
             if ((sender as ListBox)?.SelectedItem is not SessionInfo session)
                 return;
 
+            if (e.Key == Key.Delete && _selected.Count > 1)
+            {
+                e.Handled = true;
+                await DeleteManyWithConfirmation(SelectedInRowOrder());
+                return;
+            }
+
             if (e.Key == Key.Enter)
             {
+                // Enter opens one row; with several selected it is not obvious which one
+                if (_selected.Count > 1)
+                    return;
+
                 e.Handled = true;
                 if (!session.IsIdle)
                     return; // still being written — there is nothing to open yet

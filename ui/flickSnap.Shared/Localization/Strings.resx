@@ -370,4 +370,52 @@
   <data name="Video_StyleDefaultResetTip" xml:space="preserve">
     <value>New items of this kind start with the built-in style again.</value>
   </data>
+  <data name="Recent_DeleteSelected" xml:space="preserve">
+    <value>Delete ({0})</value>
+    <comment>Recent page header button, shown while two or more items are selected. {0} = how many items are selected.</comment>
+  </data>
+  <data name="Recent_DeleteSelectedTip" xml:space="preserve">
+    <value>Delete the selected items</value>
+  </data>
+  <data name="Recent_ClearSelection" xml:space="preserve">
+    <value>Clear selection</value>
+  </data>
+  <data name="Recent_DeleteManyTitle" xml:space="preserve">
+    <value>Delete {0} items?</value>
+    <comment>Confirmation title. {0} = how many items will be deleted (always 2 or more).</comment>
+  </data>
+  <data name="Recent_DeleteManyStored" xml:space="preserve">
+    <value>Everything in them is stored with the entries and will be deleted too. This cannot be undone.</value>
+  </data>
+  <data name="Recent_DeleteManyExternal" xml:space="preserve">
+    <value>Files saved outside Recents: {0}. You can remove the entries and keep those files, or delete both.</value>
+    <comment>{0} = how many of the selected items keep their recording, GIF or image outside the app's own folder.</comment>
+  </data>
+  <data name="Recent_DeleteManySkipped" xml:space="preserve">
+    <value>Items open in an editor are skipped: {0}.</value>
+    <comment>{0} = how many of the selected items are open and will not be deleted.</comment>
+  </data>
+  <data name="Recent_DeleteManyAllOpen" xml:space="preserve">
+    <value>The selected items are open and cannot be deleted.</value>
+  </data>
+  <data name="Recent_Delete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="Recent_Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="Recent_RemoveFromRecents" xml:space="preserve">
+    <value>Remove from Recents</value>
+  </data>
+  <data name="Recent_DeleteBoth" xml:space="preserve">
+    <value>Delete both</value>
+  </data>
+  <data name="Recent_DeleteFilesFailed" xml:space="preserve">
+    <value>These files could not be deleted:
+{0}</value>
+    <comment>{0} = the file paths, one per line.</comment>
+  </data>
+  <data name="Recent_DeleteFailed" xml:space="preserve">
+    <value>Delete failed</value>
+  </data>
 </root>

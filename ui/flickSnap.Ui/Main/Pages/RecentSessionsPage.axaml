@@ -273,8 +273,11 @@
                     <DataTemplate>
                         <StackPanel>
                             <TextBlock Margin="12,8,0,8" Classes="H6" Text="{Binding Name}" />
+                            <!-- Multiple only so a list can show several selected rows: the page
+                                 owns the selection across every group (see RecentSessionsPage.Selection.cs)
+                                 and writes it into each list. -->
                             <ListBox Classes="sessions"
-                                     SelectionMode="Single"
+                                     SelectionMode="Multiple"
                                      KeyDown="SessionListKeyDown"
                                      SelectionChanged="SessionSelectionChanged"
                                      ItemsSource="{Binding Items}">
