@@ -43,13 +43,14 @@ namespace FlickSnap.Drawing.Tests
         [AvaloniaFact]
         public void BadgeSize_ComesFromFontSizeAndStroke_AroundItsCenter()
         {
-            var g = Make(); // 24pt, stroke 3 -> 4.5 ring
-            Assert.Equal(24 * 1.9 + 4.5 * 2, g.BadgeRect.Height, 6);
+            // a white circle 1.7 font sizes across, ringed at 2.2x the stroke
+            var g = Make(); // 24pt, stroke 3 -> 6.6 ring
+            Assert.Equal(24 * 1.7 + 6.6 * 2, g.BadgeRect.Height, 6);
 
-            g.LineWidth = 8; // 12 ring
-            Assert.Equal(24 * 1.9 + 12 * 2, g.BadgeRect.Height, 6);
+            g.LineWidth = 8; // 17.6 ring
+            Assert.Equal(24 * 1.7 + 17.6 * 2, g.BadgeRect.Height, 6);
             g.FontSize = 48;
-            Assert.Equal(48 * 1.9 + 12 * 2, g.BadgeRect.Height, 6);
+            Assert.Equal(48 * 1.7 + 17.6 * 2, g.BadgeRect.Height, 6);
             AssertPointClose(new Point(100, 100), g.Center);
         }
 

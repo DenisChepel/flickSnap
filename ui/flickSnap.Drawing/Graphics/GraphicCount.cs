@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
 using FlickSnap.Drawing.Rendering;
+using FlickSnap.Geometry2D;
 
 namespace FlickSnap.Drawing.Graphics
 {
@@ -39,11 +40,20 @@ namespace FlickSnap.Drawing.Graphics
         // badge size, from the font size and the ring width only — never from the font's line
         // metrics, which vary between faces — so the white space around the number keeps the same
         // proportion at any size. The inner (white) diameter is this many font sizes...
-        private const double InnerDiameterFactor = 1.9;
+        private const double InnerDiameterFactor = 1.7;
 
         // ...and a number too wide for that circle stretches the badge into a capsule, keeping this
         // much white (in font sizes) beside it on each side
         private const double PadXFactor = 0.55;
+
+        // the ring, and the arrow's solid stem, are each this many strokes wide: one weight, so
+        // badge and arrow read as one mark
+        private const double RingFactor = 2.2;
+        private const double StemFactor = 2.2;
+
+        // the arrow head's length in stem widths. Sized to the stem rather than taken from a plain
+        // arrow's rule (5 strokes, never under 14 units), which beside a badge read as oversized.
+        private const double HeadLengthInStems = 3.8;
 
         public Point ArrowOffset
         {
@@ -94,6 +104,15 @@ namespace FlickSnap.Drawing.Graphics
         internal Rect BadgeRect => new Rect(Left, Top, Right - Left, Bottom - Top);
 
         internal bool HasArrow => _arrowOffset != default;
+
+        /// <summary>The width of the badge's ring.</summary>
+        internal double Weight => Math.Max(1, LineWidth * RingFactor);
+
+        /// <summary>The width of the arrow's solid stem.</summary>
+        internal double StemWidth => Math.Max(1, LineWidth * StemFactor);
+
+        // the arrow stroke whose solid stem is StemWidth wide (ArrowGeometry widens a stroke into its stem)
+        private double ArrowWidth => StemWidth / ArrowGeometry.ShaftWidthFactor;
 
         internal Point ArrowTip => Center + new Vector(_arrowOffset.X, _arrowOffset.Y);
 
@@ -195,7 +214,7 @@ namespace FlickSnap.Drawing.Graphics
         {
             var bounds = BadgeRect;
             if (GetArrowParts(out var shaft, out var head))
-                bounds = bounds.Union(ArrowShape.GetBounds(shaft, head, LineWidth, null));
+                bounds = bounds.Union(ArrowShape.GetBounds(shaft, head, ArrowWidth, null));
             return bounds;
         }
 
@@ -221,11 +240,11 @@ namespace FlickSnap.Drawing.Graphics
         {
             // the arrow goes first: its base is under the white badge, so it visibly starts at the ring
             if (GetArrowParts(out var shaft, out var head))
-                ArrowShape.Draw(context, shaft, head, ObjectColor, LineWidth, null);
+                ArrowShape.Draw(context, shaft, head, ObjectColor, ArrowWidth, null);
 
             // the ring matches the arrow's stem, so badge and arrow read as one weight; inset by
             // half its width since the pen straddles the edge
-            var ringWidth = ArrowShape.StemWidth(LineWidth);
+            var ringWidth = Weight;
             var b = BadgeRect;
             var ring = new Rect(b.Left + ringWidth / 2, b.Top + ringWidth / 2,
                                 Math.Max(1, b.Width - ringWidth), Math.Max(1, b.Height - ringWidth));
@@ -248,7 +267,7 @@ namespace FlickSnap.Drawing.Graphics
                 Angle = 0; // documents from before badges stopped rotating
 
             var form = CreateFormattedText();
-            var ringWidth = ArrowShape.StemWidth(LineWidth);
+            var ringWidth = Weight;
             var height = FontSize * InnerDiameterFactor + ringWidth * 2;
             var width = Math.Max(height, form.Width + (FontSize * PadXFactor + ringWidth) * 2);
 
@@ -322,7 +341,8 @@ namespace FlickSnap.Drawing.Graphics
             if (head == null)
             {
                 // full weight from the start: the shaft meets the badge ring as a solid stem
-                ArrowShape.Build(Center, ArrowTip, null, LineWidth, false, out shaft, out head, tapered: false);
+                ArrowShape.Build(Center, ArrowTip, null, ArrowWidth, false, out shaft, out head, tapered: false,
+                                 headLength: StemWidth * HeadLengthInStems);
                 RenderCache.TertiaryGeometry = shaft;
                 RenderCache.SecondaryGeometry = head;
             }

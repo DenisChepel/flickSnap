@@ -107,9 +107,11 @@ namespace FlickSnap.Geometry2D
         /// of another shape, where a thin tail would meet that shape at its thinnest point.
         /// <paramref name="runout"/> is for an arrow cut from a longer bowed path (one being drawn
         /// on): how far that path runs on past <paramref name="end"/>, see <see cref="AimHead"/>.
+        /// <paramref name="headLength"/> above 0 replaces the head length worked out from the width
+        /// (the cap relative to the path still applies), for a shape that sizes its arrow to itself.
         /// </summary>
         public static ArrowParts Build(Vec2 start, Vec2 end, Vec2? control, double width, bool dashed, bool tapered = true,
-                                       double runout = 0)
+                                       double runout = 0, double headLength = 0)
         {
             var parts = new ArrowParts { CornerStrokeWidth = CornerRounding(width), SpineStrokeWidth = width };
 
@@ -130,7 +132,8 @@ namespace FlickSnap.Geometry2D
 
             direction = direction.Length > 0 ? direction.Normalize() : new Vec2(1, 0);
 
-            var headLength = Math.Min(pathLength * MaxHeadFraction, Math.Max(width * HeadLengthFactor, MinHeadLength));
+            headLength = Math.Min(pathLength * MaxHeadFraction,
+                                  headLength > 0 ? headLength : Math.Max(width * HeadLengthFactor, MinHeadLength));
             if (runout > 0 && control is { } bow)
                 direction = AimHead(direction, end, QuadraticCurve.Eval(start, bow, end,
                     QuadraticCurve.ParameterAtLength(cumulative, pathLength - headLength)), headLength, runout);

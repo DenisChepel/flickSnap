@@ -42,11 +42,12 @@ namespace FlickSnap.UI.DrawOnScreen
 
         public static IReadOnlyList<DrawSize> Sizes { get; } = new[]
         {
-            // The middle presets divide each size range into equal ratios, rounded to whole pixels.
-            new DrawSize("Draw_Size_Thin", 3, 6, 18),
-            new DrawSize("Draw_Size_Medium", 6, 9, 28),
-            new DrawSize("Draw_Size_Thick", 11, 12, 43),
-            new DrawSize("Draw_Size_Huge", 21, 18, 66),
+            // Each size is 15% bigger than the one before it, in stroke, dot and text alike: close
+            // enough that the step between two neighbours reads as a nudge, not a jump.
+            new DrawSize("Draw_Size_Thin", 6, 9, 28),
+            new DrawSize("Draw_Size_Medium", 6.9, 10.4, 32.2),
+            new DrawSize("Draw_Size_Thick", 7.94, 11.9, 37.03),
+            new DrawSize("Draw_Size_Huge", 9.13, 13.7, 42.58),
         };
 
         /// <summary>The tools, in toolbar order. <see cref="ToolType.Eraser"/> lives only here: the
@@ -84,7 +85,7 @@ namespace FlickSnap.UI.DrawOnScreen
         /// so they take the stroke as is. The arrow's tapered shaft treats LineWidth as its nominal
         /// weight (thinner at the tail, heavier toward the head) and takes it as is too, matching
         /// the mockup, where every shape is outlined at the size's stroke. The step badge rings
-        /// itself at 1.5·LineWidth and grows with it, so it takes a third of the stroke.
+        /// itself at 2.2·LineWidth and grows with it, so it takes a third of the stroke.
         /// </remarks>
         public static double LineWidthFor(ToolType tool, DrawSize size) => tool switch
         {
@@ -97,7 +98,7 @@ namespace FlickSnap.UI.DrawOnScreen
 
         /// <summary>
         /// The canvas font size for <paramref name="tool"/> at <paramref name="size"/>. Text takes
-        /// <see cref="DrawSize.TextSize"/>; the step badge's circle is 1.9 font sizes across, so it
+        /// <see cref="DrawSize.TextSize"/>; the step badge's circle is 1.7 font sizes across, so it
         /// takes 0.6 of that.
         /// </summary>
         public static double FontSizeFor(ToolType tool, DrawSize size) =>

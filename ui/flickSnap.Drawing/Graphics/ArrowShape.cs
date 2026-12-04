@@ -26,11 +26,13 @@ namespace FlickSnap.Drawing.Graphics
         /// quadratic <paramref name="control"/> point. <paramref name="tapered"/> false keeps the
         /// solid shaft at full weight all the way to its start — for an arrow growing out of
         /// another shape, where a thin tail would meet that shape at its thinnest point.
+        /// <paramref name="headLength"/> above 0 overrides the head length the width implies.
         /// </summary>
         public static void Build(Point start, Point end, Point? control, double width, bool dashed,
-                                 out Geometry shaft, out Geometry head, bool tapered = true)
+                                 out Geometry shaft, out Geometry head, bool tapered = true, double headLength = 0)
         {
-            var parts = ArrowGeometry.Build(start.ToVec(), end.ToVec(), control?.ToVec(), width, dashed, tapered);
+            var parts = ArrowGeometry.Build(start.ToVec(), end.ToVec(), control?.ToVec(), width, dashed, tapered,
+                                            headLength: headLength);
 
             head = BuildPolygon([parts.Tip, parts.HeadLeft, parts.HeadNotch, parts.HeadRight]);
             shaft = parts.ShaftKind switch

@@ -364,7 +364,7 @@ namespace FlickSnap.VideoSDK.Tests
                 canvas.AddGraphic(unselectedLine);
                 canvas.AddGraphics(new GraphicBase[] { line, brush, text, count });
 
-                var size = DrawPalette.Sizes[1];
+                var size = DrawPalette.Sizes[0]; // stroke 6, text 28
                 canvas.SetSelectedSize(tool => (DrawPalette.LineWidthFor(tool, size), DrawPalette.FontSizeFor(tool, size)));
 
                 Assert.Equal(ToolType.Pointer, canvas.Tool);
