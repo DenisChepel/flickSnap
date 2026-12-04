@@ -183,12 +183,14 @@ struct StandbyApp<'a> {
     selected: Option<CaptureMode>,
 }
 
-/// Replaces `args` with a settings snapshot and holds its screenshot gestures.
+/// Replaces `args` with a settings snapshot and holds its screenshot gestures. Every snapshot is
+/// answered with one `hotkeys`, a rejected one too (after its error, naming the gestures the
+/// previous settings still hold): the shell waits for one answer per snapshot it sent.
 fn apply_settings(args: &mut CliArgs, os_hotkeys: &mut OsHotkeySync, raw_args: Vec<String>) {
     let rejection = match CliArgs::try_parse_from(std::iter::once("flicksnap_capture".to_string()).chain(raw_args)) {
         Ok(next) if next.standby => {
             *args = next;
-            os_hotkeys.update(args);
+            os_hotkeys.answer(args);
             return;
         }
         Ok(_) => "settings snapshot must include --standby".to_string(),
@@ -196,6 +198,7 @@ fn apply_settings(args: &mut CliArgs, os_hotkeys: &mut OsHotkeySync, raw_args: V
     };
     // A rejected snapshot changes nothing: the previous settings stay.
     out().error(ErrorCode::Rejected, format!("rejected settings snapshot: {rejection}"), false);
+    os_hotkeys.answer(args);
 }
 
 impl StandbyApp<'_> {
@@ -296,8 +299,8 @@ impl ApplicationHandler for StandbyApp<'_> {
 struct OsHotkeySync {
     #[cfg(windows)]
     hotkeys: Option<flicksnap_hotkeys::os_hotkeys::OsHotkeys>,
-    /// The gestures last asked for, each with its capture: each change is answered once, an
-    /// unchanged snapshot not at all. With the capture, as the shell compares them.
+    /// The gestures last asked for, each with its capture: what [`OsHotkeySync::update`] compares
+    /// against.
     asked: Option<Vec<(flicksnap_hotkeys::Gesture, CaptureMode)>>,
 }
 
@@ -333,18 +336,25 @@ impl OsHotkeySync {
         }
     }
 
-    /// Holds exactly the capture gestures of `args`. Every change of them, the first snapshot's
-    /// included, is answered with one `hotkeys` event, in order: the shell counts on that to know
-    /// when the gestures are let go (CAPTURE_PROTOCOL.md §1.2). Where none can be held, the
-    /// answer is that none are.
+    /// Holds the capture gestures of the settings in force when they changed since last asked,
+    /// answering with one `hotkeys` event: the command line's at startup (the shell counts that
+    /// answer as its first), and nothing on a return to standby that changed nothing.
     fn update(&mut self, args: &CliArgs) {
-        let asked = args.capture_hotkeys();
-        if self.asked.as_ref() == Some(&asked) {
+        if self.asked.as_ref() == Some(&args.capture_hotkeys()) {
             return;
         }
+        self.answer(args);
+    }
+
+    /// Holds exactly the capture gestures of `args` and answers with one `hotkeys` event, even
+    /// when they did not change: the shell counts one answer per settings snapshot to know when
+    /// the gestures are let go (CAPTURE_PROTOCOL.md §1.2), and answers come in order. Where none
+    /// can be held, the answer is that none are.
+    fn answer(&mut self, args: &CliArgs) {
+        let asked = args.capture_hotkeys();
         #[cfg(windows)]
         if let Some(hotkeys) = &self.hotkeys {
-            // the registration thread answers
+            // the registration thread answers, an unchanged set included
             hotkeys.set(
                 asked
                     .iter()

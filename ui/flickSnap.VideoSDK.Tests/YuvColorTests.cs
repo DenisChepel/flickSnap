@@ -14,17 +14,106 @@ namespace FlickSnap.VideoSDK.Tests
     public class YuvColorTests
     {
         [Theory]
-        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084)]
-        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67)]
-        public unsafe void Hdr_frames_cannot_be_exported_as_sdr(AVColorTransferCharacteristic transfer)
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, AVColorPrimaries.AVCOL_PRI_BT709, AVColorSpace.AVCOL_SPC_BT709, true)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67, AVColorPrimaries.AVCOL_PRI_BT709, AVColorSpace.AVCOL_SPC_BT709, true)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_BT709, AVColorPrimaries.AVCOL_PRI_BT2020, AVColorSpace.AVCOL_SPC_BT709, true)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_BT709, AVColorPrimaries.AVCOL_PRI_BT709, AVColorSpace.AVCOL_SPC_BT2020_NCL, true)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_BT709, AVColorPrimaries.AVCOL_PRI_BT709, AVColorSpace.AVCOL_SPC_BT709, false)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED, AVColorPrimaries.AVCOL_PRI_UNSPECIFIED, AVColorSpace.AVCOL_SPC_UNSPECIFIED, false)]
+        public unsafe void Hdr_and_wide_gamut_frames_are_tone_mapped(AVColorTransferCharacteristic transfer,
+            AVColorPrimaries primaries, AVColorSpace space, bool expected)
         {
             AVFrame frame = default;
             frame.color_trc = transfer;
-            Assert.Throws<NotSupportedException>(() => CheckRenderColor(frame));
+            frame.color_primaries = primaries;
+            frame.colorspace = space;
+            Assert.Equal(expected, YuvColor.NeedsToneMapping(&frame));
         }
 
-        private static unsafe void CheckRenderColor(AVFrame frame) =>
-            YuvColor.RequireSupportedRenderColor(&frame);
+        /// <summary>
+        /// An HDR frame used to be refused by the export and read as if it were SDR by the preview.
+        /// Both now take it through swscale's colour management: a grey ramp in PQ or HLG comes out
+        /// as a different curve from the matrix-only reading, still running from black to white
+        /// and never stepping down, in the decoders' own converter (render and preview alike).
+        /// </summary>
+        [Theory]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, false)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67, false)]
+        [InlineData(AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67, true)]
+        public unsafe void An_hdr_frame_is_tone_mapped_into_sdr(AVColorTransferCharacteristic transfer, bool display)
+        {
+            RequireFFmpeg();
+            const int w = 64, h = 16;
+            var src = ffmpeg.av_frame_alloc();
+            try
+            {
+                src->format = (int)AVPixelFormat.AV_PIX_FMT_YUV420P10LE;
+                src->width = w;
+                src->height = h;
+                src->color_primaries = AVColorPrimaries.AVCOL_PRI_BT2020;
+                src->color_trc = transfer;
+                src->colorspace = AVColorSpace.AVCOL_SPC_BT2020_NCL;
+                src->color_range = AVColorRange.AVCOL_RANGE_MPEG;
+                Assert.True(ffmpeg.av_frame_get_buffer(src, 0) >= 0);
+                for (int y = 0; y < h; y++)
+                {
+                    var row = (ushort*)(src->data[0] + y * src->linesize[0]);
+                    for (int x = 0; x < w; x++)
+                        row[x] = (ushort)(64 + (940 - 64) * x / (w - 1)); // limited-range black to peak
+                }
+                for (uint plane = 1; plane < 3; plane++)
+                {
+                    for (int y = 0; y < h / 2; y++)
+                    {
+                        var row = (ushort*)(src->data[plane] + y * src->linesize[plane]);
+                        for (int x = 0; x < w / 2; x++)
+                            row[x] = 512; // neutral: a grey ramp
+                    }
+                }
+
+                var mapped = ToBgra(src, w, h, display);
+
+                // what reading it with its matrix alone gives (the preview did this before)
+                src->color_primaries = AVColorPrimaries.AVCOL_PRI_BT709;
+                src->color_trc = AVColorTransferCharacteristic.AVCOL_TRC_BT709;
+                src->colorspace = AVColorSpace.AVCOL_SPC_BT709;
+                var plain = ToBgra(src, w, h, display);
+
+                int y0 = h / 2;
+                byte Grey(byte[] px, int x) => px[(y0 * w + x) * 4 + 1];
+                Assert.True(Grey(mapped, 0) <= 2, $"black came out {Grey(mapped, 0)}");
+                Assert.True(Grey(mapped, w - 1) >= 250, $"the peak came out {Grey(mapped, w - 1)}");
+                int differs = 0;
+                for (int x = 1; x < w; x++)
+                {
+                    Assert.True(Grey(mapped, x) + 1 >= Grey(mapped, x - 1),
+                        $"the ramp steps down at {x}: {Grey(mapped, x - 1)} then {Grey(mapped, x)}");
+                    if (Math.Abs(Grey(mapped, x) - Grey(plain, x)) > 8)
+                        differs++;
+                }
+                Assert.True(differs > w / 4, $"only {differs} of {w} pixels differ from the matrix-only reading");
+            }
+            finally
+            {
+                ffmpeg.av_frame_free(&src);
+            }
+        }
+
+        private static unsafe byte[] ToBgra(AVFrame* frame, int w, int h, bool display)
+        {
+            var bgra = new byte[w * h * 4 + 64]; // swscale's SIMD slack past the last row
+            using var converter = new BgraConverter(1, display);
+            var pin = GCHandle.Alloc(bgra, GCHandleType.Pinned);
+            try
+            {
+                converter.Convert(frame, pin.AddrOfPinnedObject(), w * 4, w, h);
+            }
+            finally
+            {
+                pin.Free();
+            }
+            return bgra;
+        }
 
         private static void RequireFFmpeg() => Assert.SkipUnless(TestFFmpeg.Available, TestFFmpeg.SkipReason);
 

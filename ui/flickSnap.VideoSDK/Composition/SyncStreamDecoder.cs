@@ -238,7 +238,6 @@ namespace FlickSnap.VideoSDK.Composition
                 buffer = _pool.Rent(checked(rowBytes * height));
                 try
                 {
-                    YuvColor.RequireSupportedRenderColor(_frame);
                     _converter.Convert(_frame, buffer.Address, rowBytes, width, height);
                 }
                 catch

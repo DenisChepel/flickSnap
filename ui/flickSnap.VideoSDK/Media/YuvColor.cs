@@ -117,17 +117,31 @@ namespace FlickSnap.VideoSDK.Media
                 throw new InvalidOperationException("sws_setColorspaceDetails: " + FFmpegLoader.ErrorToString(ret));
         }
 
-        /// <summary>Checks that a frame can be rendered by the SDR compositor.</summary>
-        public static void RequireSupportedRenderColor(AVFrame* frame)
-        {
-            if (frame->color_trc is AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084
+        /// <summary>
+        /// Whether a frame is HDR (PQ or HLG) or BT.2020 wide gamut. Read with its matrix alone,
+        /// as an SDR frame is, it comes out flat and washed out, so it goes through swscale's
+        /// colour management instead (<see cref="ToneMapIntent"/>), which tone-maps and
+        /// gamut-maps it into the SDR BT.709 the compositor works in (<see cref="TagSdrBgra"/>).
+        /// </summary>
+        public static bool NeedsToneMapping(AVFrame* frame) =>
+            frame->color_trc is AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084
                 or AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67
-                || frame->color_primaries is AVColorPrimaries.AVCOL_PRI_BT2020
-                || frame->colorspace is AVColorSpace.AVCOL_SPC_BT2020_CL or AVColorSpace.AVCOL_SPC_BT2020_NCL)
-            {
-                throw new NotSupportedException(
-                    "This video needs HDR tone mapping or BT.2020 gamut conversion. Convert it to SDR BT.709 before exporting.");
-            }
+            || frame->color_primaries is AVColorPrimaries.AVCOL_PRI_BT2020
+            || frame->colorspace is AVColorSpace.AVCOL_SPC_BT2020_CL or AVColorSpace.AVCOL_SPC_BT2020_NCL;
+
+        /// <summary>How swscale maps an HDR or wide-gamut frame into SDR: perceptually, which
+        /// compresses highlights and out-of-gamut colours rather than clipping them.</summary>
+        public const SwsIntent ToneMapIntent = SwsIntent.SWS_INTENT_PERCEPTUAL;
+
+        /// <summary>Tags a BGRA destination as what an SDR BT.709 frame decodes to (its own
+        /// primaries and transfer, full range RGB): the target swscale's colour management maps a
+        /// <see cref="NeedsToneMapping"/> frame into.</summary>
+        public static void TagSdrBgra(AVFrame* frame)
+        {
+            frame->color_primaries = AVColorPrimaries.AVCOL_PRI_BT709;
+            frame->color_trc = AVColorTransferCharacteristic.AVCOL_TRC_BT709;
+            frame->colorspace = AVColorSpace.AVCOL_SPC_RGB;
+            frame->color_range = AVColorRange.AVCOL_RANGE_JPEG;
         }
 
         /// <summary>Tags an encoder's stream as what <see cref="ApplyEncode"/> writes.</summary>

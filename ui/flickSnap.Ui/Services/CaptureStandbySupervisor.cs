@@ -73,9 +73,12 @@ namespace FlickSnap.UI
         private long _overlayOpenedAtTicks;
         private int _watchdogKilled;
         // Whether the capturer may still start a screenshot on a gesture of its own: the gestures
-        // of the last snapshot sent ("" for none), and how many changes of them it has yet to answer
-        // with `hotkeys` (one per change, in order). Under their own lock, which the stdout reader
-        // takes too: _stdinGate can be held by a write blocked on a full pipe.
+        // of the last snapshot sent ("" for none), and how many snapshots it has yet to answer
+        // with `hotkeys` (one per snapshot, in order, whether or not its gestures changed and
+        // whether or not it was accepted: counting only changes left the count waiting forever
+        // when the capturer saw no change in a different flag string, or refused the snapshot).
+        // Under their own lock, which the stdout reader takes too: _stdinGate can be held by a
+        // write blocked on a full pipe.
         private readonly object _hotkeysGate = new();
         private string _sentHotkeys = "";
         private int _hotkeyAnswersDue;
@@ -622,21 +625,16 @@ namespace FlickSnap.UI
                 lock (_hotkeysGate)
                 {
                     previousHotkeys = _sentHotkeys;
-                    if (hotkeys != previousHotkeys)
-                    {
-                        _sentHotkeys = hotkeys;
-                        _hotkeyAnswersDue++;
-                    }
+                    _sentHotkeys = hotkeys;
+                    _hotkeyAnswersDue++;
                 }
                 if (!SendLocked(new CaptureCommand.Settings(args)))
                 {
                     lock (_hotkeysGate)
                     {
-                        if (hotkeys != previousHotkeys)
-                        {
-                            _sentHotkeys = previousHotkeys;
+                        _sentHotkeys = previousHotkeys;
+                        if (_hotkeyAnswersDue > 0)
                             _hotkeyAnswersDue--;
-                        }
                     }
                     Transition(CaptureState.Ready, CaptureState.Waiting);
                     return false;

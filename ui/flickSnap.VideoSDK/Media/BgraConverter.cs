@@ -20,11 +20,19 @@ namespace FlickSnap.VideoSDK.Media
     /// <c>sws_scale_frame</c>, so the caller's memory is wrapped in an <c>AVBufferRef</c> with a
     /// no-op free for the duration of the call, as <see cref="Nv12Converter"/> does for its
     /// source.</para>
+    ///
+    /// <para>An HDR or BT.2020 frame (<see cref="YuvColor.NeedsToneMapping"/>) takes a second
+    /// context set up through the frame API instead: swscale then reads the frame's primaries,
+    /// transfer and mastering metadata and tone-maps it into SDR BT.709, which the matrix-only
+    /// context above cannot. It costs several times as much (about 38 ms for a 3840x2160 HLG frame
+    /// on eight slices), so only such frames pay it.</para>
     /// Not thread-safe: one converter per decoder.
     /// </summary>
     internal sealed unsafe class BgraConverter : IDisposable
     {
         private SwsContext* _sws;
+        private SwsContext* _toneMap; // the frame-API context for HDR and wide-gamut frames
+        private SwsFlags _toneMapFlags;
         private AVFrame* _dst; // reusable wrapper over the caller's memory (no planes of its own)
         private YuvColor.State _color;
         private int _srcWidth, _srcHeight, _dstWidth, _dstHeight;
@@ -72,6 +80,12 @@ namespace FlickSnap.VideoSDK.Media
             if (rowBytes < dstWidth * 4)
                 throw new ArgumentOutOfRangeException(nameof(rowBytes), $"rowBytes {rowBytes} is smaller than {dstWidth}*4.");
 
+            if (YuvColor.NeedsToneMapping(src))
+            {
+                ConvertToneMapped(src, dst, rowBytes, dstWidth, dstHeight);
+                return;
+            }
+
             var format = (AVPixelFormat)src->format;
             if (_sws == null || format != _srcFormat || src->width != _srcWidth || src->height != _srcHeight
                 || dstWidth != _dstWidth || dstHeight != _dstHeight)
@@ -79,6 +93,75 @@ namespace FlickSnap.VideoSDK.Media
 
             YuvColor.ApplyDecode(_sws, src, ref _color);
 
+            WrapDestination(dst, rowBytes, dstWidth, dstHeight);
+            try
+            {
+                Check(ffmpeg.sws_scale_frame(_sws, _dst, src), "sws_scale_frame");
+            }
+            finally
+            {
+                ffmpeg.av_frame_unref(_dst); // drops the wrapper; the caller's memory is untouched
+            }
+        }
+
+        /// <summary>The <see cref="YuvColor.NeedsToneMapping"/> path: no <c>sws_init_context</c>,
+        /// so <c>sws_scale_frame</c> sets the context up from the two frames' tags itself (and again
+        /// whenever they change).</summary>
+        private void ConvertToneMapped(AVFrame* src, IntPtr dst, int rowBytes, int dstWidth, int dstHeight)
+        {
+            FFmpegLoader.EnsureInitialized();
+            bool resized = src->width != dstWidth || src->height != dstHeight;
+            var flags = resized || Display ? YuvColor.DisplayFlags : YuvColor.DecodeFlags;
+            if (_toneMap != null && flags != _toneMapFlags)
+            {
+                ffmpeg.sws_freeContext(_toneMap);
+                _toneMap = null;
+            }
+
+            if (_toneMap == null)
+            {
+                var sws = ffmpeg.sws_alloc_context();
+                if (sws == null)
+                    throw new InvalidOperationException("Could not allocate the tone-mapping scaler.");
+                try
+                {
+                    Check(ffmpeg.av_opt_set_int(sws, "sws_flags", (int)flags, 0), "sws_flags");
+                    Check(ffmpeg.av_opt_set_int(sws, "threads", Threads, 0), "threads");
+                    Check(ffmpeg.av_opt_set_int(sws, "intent", (int)YuvColor.ToneMapIntent, 0), "intent");
+                }
+                catch
+                {
+                    ffmpeg.sws_freeContext(sws);
+                    throw;
+                }
+                _toneMap = sws;
+                _toneMapFlags = flags;
+            }
+
+            EnsureDestinationFrame();
+            WrapDestination(dst, rowBytes, dstWidth, dstHeight);
+            YuvColor.TagSdrBgra(_dst);
+            try
+            {
+                Check(ffmpeg.sws_scale_frame(_toneMap, _dst, src), "sws_scale_frame (tone mapping)");
+            }
+            finally
+            {
+                ffmpeg.av_frame_unref(_dst);
+            }
+        }
+
+        private void EnsureDestinationFrame()
+        {
+            if (_dst != null)
+                return;
+            _dst = ffmpeg.av_frame_alloc();
+            if (_dst == null)
+                throw new InvalidOperationException("Could not allocate the scaler's destination frame.");
+        }
+
+        private void WrapDestination(IntPtr dst, int rowBytes, int dstWidth, int dstHeight)
+        {
             ulong size = (ulong)rowBytes * (ulong)(dstHeight - 1) + (ulong)dstWidth * 4;
             var wrapper = ffmpeg.av_buffer_create((byte*)dst, size, NoopFree, null, 0);
             if (wrapper == null)
@@ -89,14 +172,6 @@ namespace FlickSnap.VideoSDK.Media
             _dst->format = (int)AVPixelFormat.AV_PIX_FMT_BGRA;
             _dst->width = dstWidth;
             _dst->height = dstHeight;
-            try
-            {
-                Check(ffmpeg.sws_scale_frame(_sws, _dst, src), "sws_scale_frame");
-            }
-            finally
-            {
-                ffmpeg.av_frame_unref(_dst); // drops the wrapper; the caller's memory is untouched
-            }
         }
 
         private void Rebuild(AVPixelFormat format, int srcWidth, int srcHeight, int dstWidth, int dstHeight)
@@ -121,13 +196,7 @@ namespace FlickSnap.VideoSDK.Media
                 Check(ffmpeg.av_opt_set_int(_sws, "sws_flags", (int)flags, 0), "sws_flags");
                 Check(ffmpeg.av_opt_set_int(_sws, "threads", Threads, 0), "threads");
                 Check(ffmpeg.sws_init_context(_sws, null, null), "sws_init_context for format " + format);
-
-                if (_dst == null)
-                {
-                    _dst = ffmpeg.av_frame_alloc();
-                    if (_dst == null)
-                        throw new InvalidOperationException("Could not allocate the scaler's destination frame.");
-                }
+                EnsureDestinationFrame();
             }
             catch
             {
@@ -175,6 +244,11 @@ namespace FlickSnap.VideoSDK.Media
                 return;
             _disposed = true;
             FreeContext();
+            if (_toneMap != null)
+            {
+                ffmpeg.sws_freeContext(_toneMap);
+                _toneMap = null;
+            }
             if (_dst != null)
             {
                 var f = _dst;

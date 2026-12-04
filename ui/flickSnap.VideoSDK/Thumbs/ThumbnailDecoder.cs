@@ -48,6 +48,7 @@ namespace FlickSnap.VideoSDK.Thumbs
         private AVPacket* _pkt;
         private SwsContext* _sws;
         private YuvColor.State _swsColor; // what _sws was last pointed at (YuvColor.ApplyDecode)
+        private BgraConverter _toneMapper; // HDR and wide-gamut frames, as the preview maps them
 
         private readonly AVRational _timeBase;
         private readonly long _startTimeTicks;
@@ -341,30 +342,17 @@ namespace FlickSnap.VideoSDK.Thumbs
                 if (width <= 0 || height <= 0)
                     throw new InvalidOperationException($"Decoder produced a {width}x{height} frame.");
 
-                // SWS_LANCZOS (a=3): the big downscale to thumb size is where detail is decided —
-                // fast-bilinear leaves fine texture aliased and slightly mushy next to a windowed
-                // sinc, and the scaler is still far from the bottleneck at these output sizes.
-                _sws = ffmpeg.sws_getCachedContext(_sws, width, height, (AVPixelFormat)_frame->format,
-                    ThumbWidth, ThumbHeight, AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_LANCZOS,
-                    null, null, null);
-                if (_sws == null)
-                    throw new InvalidOperationException("sws_getCachedContext failed for format " + _frame->format);
-                YuvColor.ApplyDecode(_sws, _frame, ref _swsColor);
-
-                for (uint i = 0; i < 4; i++)
+                // an HDR or wide-gamut frame is tone-mapped exactly as the preview and the render
+                // map it, or its thumbnails would be the one place it looks flat and washed out
+                if (YuvColor.NeedsToneMapping(_frame))
                 {
-                    _srcData[i] = _frame->data[i];
-                    _srcStride[i] = _frame->linesize[i];
+                    _toneMapper ??= new BgraConverter(threads: 1, display: true);
+                    fixed (byte* thumb = _thumb)
+                        _toneMapper.Convert(_frame, (IntPtr)thumb, ThumbStride, ThumbWidth, ThumbHeight);
                 }
-
-                fixed (byte* dst = _thumb)
+                else
                 {
-                    _dstData[0] = dst;
-                    _dstStride[0] = ThumbStride;
-                    _dstData[1] = _dstData[2] = _dstData[3] = null;
-                    _dstStride[1] = _dstStride[2] = _dstStride[3] = 0;
-
-                    ffmpeg.sws_scale(_sws, _srcData, _srcStride, 0, height, _dstData, _dstStride);
+                    ConvertSdr(width, height);
                 }
 
                 long bet = _frame->best_effort_timestamp;
@@ -385,6 +373,35 @@ namespace FlickSnap.VideoSDK.Thumbs
             }
         }
 
+        private void ConvertSdr(int width, int height)
+        {
+            // SWS_LANCZOS (a=3): the big downscale to thumb size is where detail is decided —
+            // fast-bilinear leaves fine texture aliased and slightly mushy next to a windowed
+            // sinc, and the scaler is still far from the bottleneck at these output sizes.
+            _sws = ffmpeg.sws_getCachedContext(_sws, width, height, (AVPixelFormat)_frame->format,
+                ThumbWidth, ThumbHeight, AVPixelFormat.AV_PIX_FMT_BGRA, (int)SwsFlags.SWS_LANCZOS,
+                null, null, null);
+            if (_sws == null)
+                throw new InvalidOperationException("sws_getCachedContext failed for format " + _frame->format);
+            YuvColor.ApplyDecode(_sws, _frame, ref _swsColor);
+
+            for (uint i = 0; i < 4; i++)
+            {
+                _srcData[i] = _frame->data[i];
+                _srcStride[i] = _frame->linesize[i];
+            }
+
+            fixed (byte* dst = _thumb)
+            {
+                _dstData[0] = dst;
+                _dstStride[0] = ThumbStride;
+                _dstData[1] = _dstData[2] = _dstData[3] = null;
+                _dstStride[1] = _dstStride[2] = _dstStride[3] = 0;
+
+                ffmpeg.sws_scale(_sws, _srcData, _srcStride, 0, height, _dstData, _dstStride);
+            }
+        }
+
         public void Dispose()
         {
             if (_disposed)
@@ -396,6 +413,9 @@ namespace FlickSnap.VideoSDK.Thumbs
                 ffmpeg.sws_freeContext(_sws);
                 _sws = null;
             }
+
+            _toneMapper?.Dispose();
+            _toneMapper = null;
 
             if (_frame != null)
             {

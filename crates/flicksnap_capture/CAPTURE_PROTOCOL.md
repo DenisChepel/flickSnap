@@ -110,9 +110,12 @@ through the shell first (`HotkeyManager.IsCapturerArmed`): not during Draw on
 Screen (the keyboard goes back to the drawing after the capture, and the
 eyedropper captures through the one-shot path) and not while the shell runs a
 one-shot capture of its own (video, share). It then sends the snapshot without
-the flags. The capturer answers every change of the gestures it is asked to
-hold, its first snapshot's included, with one `hotkeys {held}` naming those it
-holds, in order (on every platform; elsewhere none are). The shell leaves each
+the flags. The capturer answers its command line and every settings
+snapshot after it with one `hotkeys {held}` naming the gestures it holds, in
+order (on every platform; elsewhere none are): a snapshot that changes no
+gesture is answered too, and so is a rejected one (after its `error`, with the
+gestures the previous settings still hold), so the shell counts one answer per
+snapshot it sent. A return to standby after a capture answers nothing. The shell leaves each
 held gesture out of its hook while armed (`HotkeyManager.SetHeldByCapturer`),
 and ignores what an earlier standby process reports once it has replaced it.
 Before showing a one-shot overlay, the shell waits until the snapshot without
