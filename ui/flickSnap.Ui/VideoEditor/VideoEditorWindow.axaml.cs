@@ -32,6 +32,7 @@ using FlickSnap.UI.VideoEditor.Inspector;
 using FlickSnap.UI.VideoEditor.Timeline;
 using FlickSnap.VideoSDK;
 using FlickSnap.VideoSDK.Audio;
+using FlickSnap.VideoSDK.Composition;
 using FlickSnap.VideoSDK.Editing;
 using FlickSnap.VideoSDK.Model;
 using FlickSnap.VideoSDK.Playback;
@@ -400,13 +401,11 @@ namespace FlickSnap.UI.VideoEditor
             timeline.ScrubCompleted += Timeline_ScrubCompleted;
             timeline.StatusChanged += Timeline_StatusChanged;
 
-            // the inspector owns crop mode and the Unlocked (free-resize) aspect tile; the
-            // preview's gizmo follows both
+            // the inspector owns "Draw crop" and the Unlocked (free-resize) aspect tile; the
+            // preview follows both
             Inspector.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(SelectedItemViewModel.CropModeActive))
-                    preview.Gizmo.CropMode = Inspector.CropModeActive;
-                else if (e.PropertyName == nameof(SelectedItemViewModel.CropDrawActive))
+                if (e.PropertyName == nameof(SelectedItemViewModel.CropDrawActive))
                     SyncCropDraw();
                 else if (e.PropertyName == nameof(SelectedItemViewModel.AspectUnlocked))
                     preview.Gizmo.FreeResize = Inspector.AspectUnlocked;
@@ -414,6 +413,15 @@ namespace FlickSnap.UI.VideoEditor
 
             // a finished crop drag lands in the inspector, which owns the write and the mode
             preview.CropDraw.Drawn += (_, result) => Inspector.ApplyDrawnCrop(result);
+
+            // a frame-crop edge drag is one undo entry; the mode stays up for the next edge
+            preview.FrameCrop.Committed += (_, crop) => _editor?.SetFrameCrop(crop);
+            ToolTip.SetTip(btnCropFrame, Loc.T("Video_FrameCropTip"));
+            var resetFrameCrop = new MenuItem { Header = Loc.T("Video_FrameCropReset") };
+            resetFrameCrop.Click += (_, _) => ResetFrameCrop();
+            btnCropFrame.ContextMenu = new ContextMenu { ItemsSource = new[] { resetFrameCrop } };
+            btnCropFrame.ContextMenu.Opening += (_, _) =>
+                resetFrameCrop.IsEnabled = !FrameCrop.IsEmpty(_editor?.Project?.Output?.Crop);
 
             btnMute.Click += (_, _) => ToggleMute();
             btnTimelineCollapse.Click += (_, _) => ToggleTimelineVisible();
@@ -850,7 +858,7 @@ namespace FlickSnap.UI.VideoEditor
             // the preview follows the session itself: the gizmo it hosts is placed from the
             // selected item's own transform on every project/selection/playhead change.
             preview.Session = _editor;
-            preview.SetVideo(new Size(project.Output.WidthPx, project.Output.HeightPx));
+            SetPreviewFrame(project.Output);
 
             // aspect ratio only: the duration lives on the transport readout, beside the playhead,
             // and the frame rate is a render choice (the render dialog's Frame rate row).
@@ -986,8 +994,7 @@ namespace FlickSnap.UI.VideoEditor
 
             // the canvas size is editable (and undoable), so the letterbox and the picker follow
             // the model on every change rather than only at open.
-            var output = _editor.Project.Output;
-            preview.SetVideo(new Size(output.WidthPx, output.HeightPx));
+            SetPreviewFrame(_editor.Project.Output);
             RefreshAspectRatioPicker();
             RefreshAddSpeedButton();
             RefreshInputOverlayButtons();
@@ -1699,7 +1706,14 @@ namespace FlickSnap.UI.VideoEditor
         private void SyncCropDraw()
         {
             var item = Inspector.CropDrawActive ? _editor?.SoleSelectedItem : null;
-            preview.CropDrawItemId = item?.Id ?? Guid.Empty;
+            // a screen clip's hand-set crop is the frame crop: its edges are dragged over the
+            // whole canvas instead of a rectangle drawn over the clip alone
+            var frame = item != null && Inspector.FrameCropTarget;
+            preview.CropDrawItemId = frame ? Guid.Empty : item?.Id ?? Guid.Empty;
+            if (frame)
+                SetFrameCropEditing(true, fromInspector: true);
+            else if (item != null || _frameCropFromInspector)
+                SetFrameCropEditing(false); // one crop surface at a time
             if (item == null)
                 return;
 
@@ -1712,7 +1726,67 @@ namespace FlickSnap.UI.VideoEditor
 
             // the drag surface takes the keyboard, so Escape reaches it (and this window) rather
             // than the toggle that was just clicked in the sidebar
-            preview.CropDraw.Focus();
+            if (!frame)
+                preview.CropDraw.Focus();
+        }
+
+        /// <summary>Whether the frame crop's edit mode was entered through the inspector's "Draw
+        /// crop" on a screen clip (which then owns leaving it) rather than the toolbar button.</summary>
+        private bool _frameCropFromInspector;
+
+        /// <summary>
+        /// Enters or leaves the frame crop's edit mode: the whole uncropped canvas is shown and the
+        /// kept region's edges are dragged. Reached two ways — "Draw crop" on a screen clip, and
+        /// the toolbar's crop button, which needs no selection (the frame crop belongs to the
+        /// video, so it stays reachable with no screen clip left). Every edge drag is written on
+        /// release, so leaving keeps the crop; a drag still in flight is dropped.
+        /// </summary>
+        private void SetFrameCropEditing(bool editing, bool fromInspector = false)
+        {
+            if (editing && _editor == null)
+                editing = false;
+
+            // the toolbar's entry ends a clip's "Draw crop" (one crop surface at a time); that
+            // call can come back through SyncCropDraw, so it goes first
+            if (editing && !fromInspector)
+                Inspector.CropDrawActive = false;
+
+            _frameCropFromInspector = editing && fromInspector;
+            if (editing && _player?.State == PlayerState.Playing)
+                _player.Pause();
+
+            preview.FrameCropEditing = editing;
+            btnCropFrame.IsChecked = editing;
+            if (editing)
+                preview.FrameCrop.Focus(); // so Enter, Escape and Delete reach the window from it
+        }
+
+        /// <summary>Leaves the frame crop's edit mode through whichever entry opened it.</summary>
+        private void EndFrameCropEditing()
+        {
+            if (_frameCropFromInspector)
+                Inspector.CropDrawActive = false; // SyncCropDraw takes the mode down
+            else
+                SetFrameCropEditing(false);
+        }
+
+        private void cropFrame_Click(object sender, RoutedEventArgs e)
+        {
+            if (preview.FrameCropEditing)
+                EndFrameCropEditing();
+            else
+                SetFrameCropEditing(true);
+        }
+
+        /// <summary>Takes the frame crop off: the whole canvas is the video again.</summary>
+        private void ResetFrameCrop() => _editor?.SetFrameCrop(null);
+
+        /// <summary>Hands the preview the output canvas and the frame crop's window into it.</summary>
+        private void SetPreviewFrame(OutputSettings output)
+        {
+            var frame = FrameCrop.Resolve(output);
+            preview.SetVideo(new Size(output.WidthPx, output.HeightPx),
+                new Rect(frame.X, frame.Y, frame.Width, frame.Height));
         }
 
         private bool _spacePressed;
@@ -1725,22 +1799,33 @@ namespace FlickSnap.UI.VideoEditor
 
         private void OnTunnelKeyDown(object sender, KeyEventArgs e)
         {
-            // Escape leaves "Draw crop" from anywhere, putting the crop the item had back; a drag in
-            // flight on the surface is dropped by the same press.
+            // the frame crop's mode, however it was entered: Enter or Escape leaves it (the crop
+            // is written edge by edge, so leaving keeps it; a drag in flight is dropped), Delete
+            // takes the crop off. Typing in a field (the inspector's insets stay editable in this
+            // mode) keeps Enter, Delete and Backspace: only Escape leaves the mode from there.
+            if (preview.FrameCropEditing && _editor?.IsGestureActive != true &&
+                (e.Key == Key.Escape || e.Source is not TextBox))
+            {
+                if (e.Key is Key.Escape or Key.Enter)
+                {
+                    EndFrameCropEditing();
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key is Key.Delete or Key.Back && !preview.FrameCrop.IsDragging)
+                {
+                    ResetFrameCrop();
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            // Escape leaves a clip's "Draw crop" from anywhere, putting the crop the item had back;
+            // a drag in flight on the surface is dropped by the same press.
             if (e.Key == Key.Escape && Inspector.CropDrawActive && _editor?.IsGestureActive != true)
             {
                 preview.CropDraw.Reset();
                 Inspector.CropDrawActive = false;
-                e.Handled = true;
-                return;
-            }
-
-            // Escape leaves crop mode from anywhere — checked ahead of the guards below because
-            // the crop toggle itself lives in the sidebar. A drag in progress keeps its own
-            // Escape (the gizmo/timeline cancel the drag; a second press then exits the mode).
-            if (e.Key == Key.Escape && Inspector.CropModeActive && _editor?.IsGestureActive != true)
-            {
-                Inspector.CropModeActive = false;
                 e.Handled = true;
                 return;
             }
@@ -2579,8 +2664,10 @@ namespace FlickSnap.UI.VideoEditor
                 durationTicks = _editor.DurationTicks;
 
             var ceiling = RenderFrameRate.Ceiling(project);
+            // the video's own size is the frame crop's window, not the canvas behind it
+            var frame = FrameCrop.Resolve(project.Output);
             var info = new RenderProjectInfo(
-                project.Output.WidthPx, project.Output.HeightPx,
+                frame.Width, frame.Height,
                 ceiling.Num, ceiling.Den,
                 TimeSpan.FromTicks(Math.Max(0, durationTicks)));
 

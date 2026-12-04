@@ -98,7 +98,6 @@ namespace FlickSnap.UI.VideoEditor
         private double _scaleDenominatorPx;
         private double _scaleDenominatorYPx;
         private double _rotation;
-        private bool _cropMode;
         private bool _freeResize;
         private bool _freeByContent; // a wallpaper: free-sized whatever _freeResize says
         private bool _widthOnly; // bottom-anchored keyboard overlay
@@ -107,10 +106,6 @@ namespace FlickSnap.UI.VideoEditor
         private bool _readOnly;
         private bool _moveResizeLocked;
 
-        /// <summary>Smallest fraction of the source picture a crop drag can leave on either axis —
-        /// stops a handle from crossing its opposite edge (and a 0-sized item from killing the
-        /// gizmo mid-drag).</summary>
-        private const double MinCropRemain = 0.05;
 
         private enum DragKind
         {
@@ -118,7 +113,6 @@ namespace FlickSnap.UI.VideoEditor
             Move,
             Resize,
             Rotate,
-            Crop,
         }
 
         // drag state (pointer positions are in the parent preview's coordinate space, so the gizmo
@@ -135,7 +129,7 @@ namespace FlickSnap.UI.VideoEditor
         private int _dragHandle = -1;
         private bool _dragRight, _dragDown;
 
-        // press-time geometry a resize/crop computes against. The live _scaleDenominator*/_aspect
+        // press-time geometry a resize computes against. The live _scaleDenominator*/_aspect
         // fields are refreshed by SetTarget on every arrange — which a text resize itself moves
         // (the natural block grows with the font size), so a drag must read the values it started
         // with, not the ones its own writes produce.
@@ -143,9 +137,7 @@ namespace FlickSnap.UI.VideoEditor
         private double _pressFontSize, _pressScale;
         private bool _pressIsText;
         private Rect _pressItemRect; // ItemRectInParent at press (unrotated parent coords)
-        private double _cropL0, _cropT0, _cropR0, _cropB0; // crop insets at press
         private double _pressScaleY; // NaN when the item derives its height
-        private double _pressFullW, _pressFullH; // drawn size of the UNcropped source, press-time px
 
         public TransformGizmoControl()
         {
@@ -180,34 +172,88 @@ namespace FlickSnap.UI.VideoEditor
         /// all the normalized transform math is relative to. Assigned on every arrange.</summary>
         public Rect CanvasRect { get; set; }
 
+        /// <summary>
+        /// The part of the canvas on show, in the parent preview's coordinates, while the frame
+        /// crop cuts the canvas; null when the whole canvas is on show. What the frame crop cuts
+        /// away is not on screen, so the selection is drawn only over the part of the item that
+        /// is (its outline runs along the frame's edge where the item reaches past it), a handle
+        /// out there is neither drawn nor grabbable, and a press there falls through.
+        /// </summary>
+        public Rect? VisibleRect
+        {
+            get => _visibleRect;
+            set
+            {
+                if (_visibleRect == value)
+                    return;
+
+                _visibleRect = value;
+                _chrome.InvalidateVisual();
+            }
+        }
+
+        private Rect? _visibleRect;
+
+        /// <summary>A point of this control (unrotated local coordinates) where the eye sees it,
+        /// in the parent's coordinates: the render transform turns the control about the item's
+        /// center.</summary>
+        private Point LocalToParent(Point local)
+        {
+            var o = ItemRect(Bounds.Size).Center;
+            var (x, y) = GizmoMath.RotateAbout(local.X, local.Y, o.X, o.Y, _rotation);
+            return new Point(Bounds.X + x, Bounds.Y + y);
+        }
+
+        private Point ParentToLocal(Point parent)
+        {
+            var o = ItemRect(Bounds.Size).Center;
+            var (x, y) = GizmoMath.RotateAbout(parent.X - Bounds.X, parent.Y - Bounds.Y, o.X, o.Y, -_rotation);
+            return new Point(x, y);
+        }
+
+        /// <summary>Whether a parent-space point is on show (always, without a frame crop).</summary>
+        private bool OnShow(Point parent) => _visibleRect is not { } v || v.Contains(parent);
+
+        /// <summary>Whether a handle centered at <paramref name="local"/> is on show. Half a DIP of
+        /// slack keeps a handle that sits exactly on the frame's edge.</summary>
+        private bool HandleOnShow(Point local) =>
+            _visibleRect is not { } v || v.Inflate(0.5).Contains(LocalToParent(local));
+
+        /// <summary>The frame window as a polygon in the coordinates of a child placed at
+        /// <paramref name="childOffset"/> inside this control, or null when the item lies wholly
+        /// on show (nothing to cut).</summary>
+        private Geometry VisibleWindowGeometry(Vector childOffset)
+        {
+            if (_visibleRect is not { } v)
+                return null;
+
+            var item = ItemRect(Bounds.Size);
+            if (item.Width <= 0 || item.Height <= 0)
+                return null;
+
+            var inflated = v.Inflate(0.5);
+            if (inflated.Contains(LocalToParent(item.TopLeft)) && inflated.Contains(LocalToParent(item.TopRight))
+                && inflated.Contains(LocalToParent(item.BottomLeft)) && inflated.Contains(LocalToParent(item.BottomRight)))
+                return null;
+
+            var geometry = new StreamGeometry();
+            using (var ctx = geometry.Open())
+            {
+                ctx.BeginFigure(ParentToLocal(v.TopLeft) - childOffset, true);
+                ctx.LineTo(ParentToLocal(v.TopRight) - childOffset);
+                ctx.LineTo(ParentToLocal(v.BottomRight) - childOffset);
+                ctx.LineTo(ParentToLocal(v.BottomLeft) - childOffset);
+                ctx.EndFigure(true);
+            }
+            return geometry;
+        }
+
         /// <summary>The instant the preview is composing, in timeline ticks — the gizmo needs it to
         /// answer "is something drawn over me here?" on a press. Assigned on every arrange.</summary>
         public long ComposedTicks { get; set; }
 
         /// <summary>True while a pointer drag owns the model (an <see cref="EditGesture"/> is open).</summary>
         public bool IsDragging => _drag != DragKind.None;
-
-        /// <summary>
-        /// Crop mode: the handles adjust <c>Transform.Crop</c> instead of the size — dragging an
-        /// edge inward shaves the source picture while the rest of it holds still on screen (the
-        /// scale and center are compensated per move), dragging back out restores it. The inspector
-        /// owns this flag; the gizmo only reads it. Rotate is parked while it is on.
-        /// </summary>
-        public bool CropMode
-        {
-            get => _cropMode;
-            set
-            {
-                if (_cropMode == value)
-                    return;
-
-                if (_drag != DragKind.None)
-                    CancelDrag();
-
-                _cropMode = value;
-                _chrome.InvalidateVisual();
-            }
-        }
 
         /// <summary>
         /// Free resize: the inspector's "Unlocked" aspect tile. Only then do the edge handles
@@ -322,6 +368,11 @@ namespace FlickSnap.UI.VideoEditor
         protected override Size ArrangeOverride(Size finalSize)
         {
             _chrome.Arrange(ItemRect(finalSize));
+
+            // the frame window is cut against where this control sits, which a move changes
+            // without resizing the chrome
+            if (_visibleRect != null)
+                _chrome.InvalidateVisual();
             return finalSize;
         }
 
@@ -364,6 +415,11 @@ namespace FlickSnap.UI.VideoEditor
 
             var origin = e.GetPosition(ParentVisual);
             var local = e.GetPosition(this);
+
+            // what the frame crop cuts away is off screen: a press there falls through
+            if (!OnShow(origin))
+                return;
+
             var handle = HitHandle(local);
 
             // The pad around the item is handle room only — a press in it that missed a handle is
@@ -393,9 +449,9 @@ namespace FlickSnap.UI.VideoEditor
             _rotationAtPress = _rotation;
             _rotationCenter = ItemRectInParent().Center;
 
-            // Everything a resize/crop computes against is captured now: a text resize moves its
-            // own denominator (the natural block grows with the font), and a crop moves the item
-            // rect — reading them live would corrupt the very deltas being dragged.
+            // Everything a resize computes against is captured now: a text resize moves its own
+            // denominator (the natural block grows with the font) — reading it live would corrupt
+            // the very deltas being dragged.
             _pressAspect = _aspect;
             _pressDenominatorPx = _scaleDenominatorPx;
             _pressDenominatorYPx = _scaleDenominatorYPx;
@@ -405,22 +461,10 @@ namespace FlickSnap.UI.VideoEditor
             _pressScaleY = transform.ScaleY ?? Double.NaN;
             _pressItemRect = ItemRectInParent();
 
-            var pressCrop = transform.Crop;
-            _cropL0 = pressCrop?.Left ?? 0;
-            _cropT0 = pressCrop?.Top ?? 0;
-            _cropR0 = pressCrop?.Right ?? 0;
-            _cropB0 = pressCrop?.Bottom ?? 0;
-            _pressFullW = _pressItemRect.Width / Math.Max(1 - _cropL0 - _cropR0, MinCropRemain);
-            _pressFullH = _pressItemRect.Height / Math.Max(1 - _cropT0 - _cropB0, MinCropRemain);
 
             if (handle == HandleRotate)
             {
                 _drag = DragKind.Rotate;
-                _dragHandle = handle;
-            }
-            else if (handle >= 0 && _cropMode && !SideHandlesOnly)
-            {
-                _drag = DragKind.Crop;
                 _dragHandle = handle;
             }
             else if (handle >= 0)
@@ -462,7 +506,6 @@ namespace FlickSnap.UI.VideoEditor
             {
                 DragKind.Resize => "Resize item",
                 DragKind.Rotate => "Rotate item",
-                DragKind.Crop => "Crop item",
                 _ => "Move item",
             }, this);
             _dragPointer = e.Pointer;
@@ -515,7 +558,7 @@ namespace FlickSnap.UI.VideoEditor
                 return;
             }
 
-            // Crop and resize share the unrotated pointer: the axis-aligned math below is only
+            // A resize works on the unrotated pointer: the axis-aligned math below is only
             // valid in the item's own unrotated space, so the pointer is unrotated about the
             // press-time center first (rotation is rigid, so the anchor distances survive the
             // center itself moving mid-drag). For a rotated item the center those helpers return is
@@ -525,13 +568,6 @@ namespace FlickSnap.UI.VideoEditor
             var (pux, puy) = GizmoMath.RotateAbout(p.X, p.Y,
                 _rotationCenter.X, _rotationCenter.Y, -_rotationAtPress);
             var rotated = _rotationAtPress != 0;
-
-            if (_drag == DragKind.Crop)
-            {
-                DragCrop(item, pux, puy);
-                e.Handled = true;
-                return;
-            }
 
             if (item.Content is TextContent { Square: not null } textBox)
             {
@@ -764,65 +800,6 @@ namespace FlickSnap.UI.VideoEditor
             }, "gizmo:text-box-width", this);
         }
 
-        /// <summary>
-        /// One crop-drag move: the dragged edges' insets follow the pointer, and the scale and
-        /// center are compensated so the surviving pixels hold still on screen — the drawn box
-        /// simply shrinks (or grows) from the dragged edge, which is what a crop handle visually
-        /// promises. All computed from press-time state; only the per-axis rules differ (an
-        /// explicit height scales <c>ScaleY</c>, a derived one follows the cropped aspect free).
-        /// </summary>
-        private void DragCrop(Item item, double pux, double puy)
-        {
-            double l = _cropL0, t = _cropT0, r = _cropR0, b = _cropB0;
-
-            if (_dragHandle is HandleTopLeft or HandleBottomLeft or HandleLeft)
-                l = Math.Clamp(_cropL0 + (pux - _pressItemRect.Left) / _pressFullW,
-                    0, Math.Max(0, 1 - _cropR0 - MinCropRemain));
-            if (_dragHandle is HandleTopRight or HandleBottomRight or HandleRight)
-                r = Math.Clamp(_cropR0 + (_pressItemRect.Right - pux) / _pressFullW,
-                    0, Math.Max(0, 1 - _cropL0 - MinCropRemain));
-            if (_dragHandle is HandleTopLeft or HandleTopRight or HandleTop)
-                t = Math.Clamp(_cropT0 + (puy - _pressItemRect.Top) / _pressFullH,
-                    0, Math.Max(0, 1 - _cropB0 - MinCropRemain));
-            if (_dragHandle is HandleBottomLeft or HandleBottomRight or HandleBottom)
-                b = Math.Clamp(_cropB0 + (_pressItemRect.Bottom - puy) / _pressFullH,
-                    0, Math.Max(0, 1 - _cropT0 - MinCropRemain));
-
-            // the drawn width is Scale * canvas, covering the surviving horizontal fraction — so
-            // the scale shrinks with it (and an explicit height likewise); a derived height already
-            // follows the cropped aspect and needs no write.
-            var survivedX0 = Math.Max(1 - _cropL0 - _cropR0, MinCropRemain);
-            var survivedY0 = Math.Max(1 - _cropT0 - _cropB0, MinCropRemain);
-            var scale = Math.Clamp(_pressScale * (1 - l - r) / survivedX0,
-                SelectedItemViewModel.MinScale, SelectedItemViewModel.MaxScale);
-            var scaleY = Double.IsNaN(_pressScaleY)
-                ? Double.NaN
-                : Math.Clamp(_pressScaleY * (1 - t - b) / survivedY0,
-                    SelectedItemViewModel.MinScale, SelectedItemViewModel.MaxScale);
-
-            // the surviving region's center moves by half of what each edge gave up, along the
-            // item's own axes — rotated into canvas space for a rotated item.
-            var shiftLocalX = ((l - _cropL0) - (r - _cropR0)) * _pressFullW / 2;
-            var shiftLocalY = ((t - _cropT0) - (b - _cropB0)) * _pressFullH / 2;
-            var (shiftX, shiftY) = GizmoMath.RotateAbout(shiftLocalX, shiftLocalY, 0, 0, _rotationAtPress);
-
-            var x = Math.Clamp(_startX + shiftX / CanvasRect.Width, 0, 1);
-            var y = Math.Clamp(_startY + shiftY / CanvasRect.Height, 0, 1);
-
-            WriteRow(item, "gizmo:crop", transform =>
-            {
-                // all-zero collapses to null: "no crop" has one representation on disk
-                transform.Crop = l == 0 && t == 0 && r == 0 && b == 0
-                    ? null
-                    : new CropRect { Left = l, Top = t, Right = r, Bottom = b };
-                transform.Scale = scale;
-                if (!Double.IsNaN(scaleY))
-                    transform.ScaleY = scaleY;
-                transform.X = x;
-                transform.Y = y;
-            });
-        }
-
         /// <summary>One mutation for the whole row: a drag writes at pointer-move rate, and a
         /// per-item call would pay the serialize/validate/notify pipeline once per segment per
         /// move.</summary>
@@ -884,10 +861,9 @@ namespace FlickSnap.UI.VideoEditor
             return hit == null || hit.Id == _itemId;
         }
 
-        /// <summary>Edge handles appear only in crop mode (every edge crops on its own) or free
-        /// resize (the Unlocked tile, or a wallpaper, which is free by content); a ratio-holding
-        /// item resizes by its corners alone.</summary>
-        private bool ShowEdgeHandles => _cropMode || _freeResize || _freeByContent;
+        /// <summary>Edge handles appear only in free resize (the Unlocked tile, or a wallpaper,
+        /// which is free by content); a ratio-holding item resizes by its corners alone.</summary>
+        private bool ShowEdgeHandles => _freeResize || _freeByContent;
 
         /// <summary>
         /// The handle positions in this control's coordinates, paired with their Handle* index.
@@ -942,12 +918,12 @@ namespace FlickSnap.UI.VideoEditor
             if (_readOnly || b.Width <= 0 || b.Height <= 0)
                 return -1;
 
-            // crop mode always offers all eight handles (every edge is croppable on its own) and
-            // parks the rotate handle.
-            if (!_moveResizeLocked || _cropMode)
+            if (!_moveResizeLocked)
             {
                 foreach (var (index, point) in HandlePoints(b, ShowEdgeHandles, SideHandlesOnly))
                 {
+                    if (!HandleOnShow(point))
+                        continue;
                     if (Math.Abs(local.X - point.X) <= HandleHitSize / 2 &&
                         Math.Abs(local.Y - point.Y) <= HandleHitSize / 2)
                         return index;
@@ -956,10 +932,11 @@ namespace FlickSnap.UI.VideoEditor
 
             // …and a bottom-anchored block has no rotation to offer either (the composer draws it
             // upright whatever Transform.Rotation says).
-            if (!_cropMode && !_widthOnly)
+            if (!_widthOnly)
             {
                 var rotate = RotateHandleCenter(b);
-                if (Math.Abs(local.X - rotate.X) <= HandleHitSize / 2 &&
+                if (HandleOnShow(rotate) &&
+                    Math.Abs(local.X - rotate.X) <= HandleHitSize / 2 &&
                     Math.Abs(local.Y - rotate.Y) <= HandleHitSize / 2)
                     return HandleRotate;
             }
@@ -973,6 +950,12 @@ namespace FlickSnap.UI.VideoEditor
         /// item.</summary>
         private void UpdateHoverCursor(Point local, Point parentPoint)
         {
+            if (!OnShow(parentPoint))
+            {
+                Cursor = ArrowCursor;
+                return;
+            }
+
             var handle = HitHandle(local);
             Cursor = handle switch
             {
@@ -1035,57 +1018,44 @@ namespace FlickSnap.UI.VideoEditor
                 var accent = new SolidColorBrush(AppStyles.AccentColor);
                 var outline = new Pen(accent, 1.5);
 
-                // crop mode: a dashed marquee with all eight handles and no rotate affordance —
-                // visually distinct from the solid selection chrome, so the mode is legible at a
-                // glance.
-                if (_owner._cropMode && !_owner.SideHandlesOnly)
-                {
-                    context.DrawRectangle(null,
-                        new Pen(accent, 1.5) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) },
-                        bounds);
-
-                    foreach (var (_, point) in HandlePoints(bounds, withEdges: true, widthOnly: false))
-                        PreviewHandles.Draw(context, point, accent);
-
-                    return;
-                }
-
                 var mask = _owner.CurrentItem()?.Transform?.Mask;
-                if (mask == null)
+
+                // the frame crop cuts this item: the outline is drawn only over the part on show,
+                // closed along the frame's own edge
+                var offset = (Vector)Bounds.Position;
+                var window = _owner.VisibleWindowGeometry(offset);
+                if (window == null)
                 {
-                    context.DrawRectangle(null, outline, bounds);
-                }
-                else if (mask.Shape == MaskShape.Circle)
-                {
-                    // the ellipse inscribed in the item rect — FrameComposer.ApplyClips' own quirk.
-                    context.DrawEllipse(null, outline, bounds.Center, bounds.Width / 2, bounds.Height / 2);
-                }
-                else if (mask.Shape == MaskShape.Squircle)
-                {
-                    context.DrawGeometry(null, outline, MaskOutlines.Squircle(bounds));
+                    DrawOutline(context, outline, mask, bounds);
                 }
                 else
                 {
-                    var radius = Math.Clamp(mask.CornerRadius, 0, 0.5) * size.Height;
-                    radius = Math.Min(radius, Math.Min(size.Width, size.Height) / 2.0);
-                    context.DrawRectangle(null, outline, new RoundedRect(bounds, radius));
-                }
+                    using (context.PushGeometryClip(window))
+                        DrawOutline(context, outline, mask, bounds);
 
-                // faint full-rect outline so the true (rectangular) extent is visible even for
-                // masked items — the corner handles sit on this rectangle.
-                if (mask != null)
-                    context.DrawRectangle(null, new Pen(new SolidColorBrush(Colors.White, 0.35), 1), bounds);
+                    Geometry shape = mask?.Shape switch
+                    {
+                        MaskShape.Circle => new EllipseGeometry(bounds),
+                        MaskShape.Squircle => MaskOutlines.Squircle(bounds),
+                        _ => new RectangleGeometry(bounds),
+                    };
+                    using (context.PushGeometryClip(shape))
+                        context.DrawGeometry(null, outline, window);
+                }
 
                 if (_owner._readOnly)
                     return;
 
                 // Edge handles only in free-resize (Unlocked) mode: a ratio-holding item resizes
                 // by its four corners alone. A width-only block gets its two side handles instead
-                // of all of these.
+                // of all of these. A handle the frame crop has cut away is not drawn.
                 if (!_owner._moveResizeLocked)
                 {
                     foreach (var (_, point) in HandlePoints(bounds, _owner.ShowEdgeHandles, _owner.SideHandlesOnly))
-                        PreviewHandles.Draw(context, point, accent);
+                    {
+                        if (_owner.HandleOnShow(point + offset))
+                            PreviewHandles.Draw(context, point, accent);
+                    }
                 }
 
                 // …and no rotate affordance for one either, for the same reason: the composer
@@ -1098,10 +1068,41 @@ namespace FlickSnap.UI.VideoEditor
                 // to a green circle. The whole control render-rotates with the item, so this
                 // orbits exactly as the image editor's does.
                 var rotateCenter = RotateHandleCenter(bounds);
+                if (!_owner.HandleOnShow(rotateCenter + offset))
+                    return;
                 context.DrawLine(new Pen(Brushes.Green, 1),
                     new Point(bounds.Right, bounds.Center.Y), rotateCenter);
                 context.DrawEllipse(Brushes.Green, null, rotateCenter,
                     HandleSize / 2 - 1, HandleSize / 2 - 1);
+            }
+
+            /// <summary>The item's outline: its mask's shape, plus a faint full rect under a mask
+            /// so the true (rectangular) extent the corner handles sit on stays visible.</summary>
+            private static void DrawOutline(DrawingContext context, Pen outline, Mask mask, Rect bounds)
+            {
+                if (mask == null)
+                {
+                    context.DrawRectangle(null, outline, bounds);
+                    return;
+                }
+
+                if (mask.Shape == MaskShape.Circle)
+                {
+                    // the ellipse inscribed in the item rect — FrameComposer.ApplyClips' own quirk.
+                    context.DrawEllipse(null, outline, bounds.Center, bounds.Width / 2, bounds.Height / 2);
+                }
+                else if (mask.Shape == MaskShape.Squircle)
+                {
+                    context.DrawGeometry(null, outline, MaskOutlines.Squircle(bounds));
+                }
+                else
+                {
+                    var radius = Math.Clamp(mask.CornerRadius, 0, 0.5) * bounds.Height;
+                    radius = Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2.0);
+                    context.DrawRectangle(null, outline, new RoundedRect(bounds, radius));
+                }
+
+                context.DrawRectangle(null, new Pen(new SolidColorBrush(Colors.White, 0.35), 1), bounds);
             }
         }
     }

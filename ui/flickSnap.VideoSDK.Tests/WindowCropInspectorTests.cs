@@ -231,7 +231,9 @@ namespace FlickSnap.VideoSDK.Tests
                 var before = Live(fx.Session, fx.Screen.Id).Transform;
                 var aspect = before.Aspect;
                 var scaleY = before.ScaleY;
-                var left = before.Crop.Left;
+                // a screen clip's hand-set crop is the frame crop, not the clip's own
+                Assert.Null(before.Crop);
+                Assert.Equal(0.1, fx.Session.Project.Output.Crop.Left);
                 Assert.NotNull(aspect); // else the equality below would pass on two nulls
 
                 fx.Vm.CropFollowsWindow = true;
@@ -245,10 +247,11 @@ namespace FlickSnap.VideoSDK.Tests
                 Assert.Equal(4212, after.CropWindow.Pid);
 
                 // the resolved crop carries the item's own box ratio, so there is no height or
-                // ratio to seed and the hand-cut insets stay untouched underneath
+                // ratio to seed, and the hand-cut frame crop stays untouched
                 Assert.Equal(aspect, after.Aspect);
                 Assert.Equal(scaleY, after.ScaleY);
-                Assert.Equal(left, after.Crop.Left);
+                Assert.Null(after.Crop);
+                Assert.Equal(0.1, fx.Session.Project.Output.Crop.Left);
             });
         }
 
@@ -327,7 +330,7 @@ namespace FlickSnap.VideoSDK.Tests
                 fx.Session.Undo();
 
                 Assert.True(fx.Vm.CropManual);
-                Assert.Equal(0.2, Live(fx.Session, fx.Screen.Id).Transform.Crop.Left);
+                Assert.Equal(0.2, fx.Session.Project.Output.Crop.Left);
                 Assert.True(fx.Session.CanUndo);
             });
         }
@@ -338,22 +341,36 @@ namespace FlickSnap.VideoSDK.Tests
             WithWindowCapture(TwoWindows(), fx =>
             {
                 fx.Session.Select(fx.Screen.Id);
+                // by hand, a screen clip's insets are the frame crop
                 fx.Vm.CropLeft = 0.2;
+                Assert.True(fx.Vm.FrameCropTarget);
 
-                // the insets go on being offered and applied in window mode, only measured
-                // against the window instead of the picture
+                // the insets go on being offered in window mode, measured against the window:
+                // the clip's own crop, which starts empty
                 fx.Vm.CropFollowsWindow = true;
+                Assert.False(fx.Vm.FrameCropTarget);
                 Assert.True(fx.Vm.ShowCropInsets);
-                Assert.Equal(0.2, fx.Vm.CropLeft);
+                Assert.Equal(0, fx.Vm.CropLeft);
+                fx.Vm.CropLeft = 0.1;
+                Assert.Equal(0.1, Live(fx.Session, fx.Screen.Id).Transform.Crop.Left);
 
                 fx.Vm.CropManual = true;
 
-                // the follow never wrote to Transform.Crop, so the spinners still hold exactly
-                // the insets the user cut
-                Assert.Equal(0.2, fx.Vm.CropLeft);
-                Assert.Equal(0.2, Live(fx.Session, fx.Screen.Id).Transform.Crop.Left);
+                // back by hand: neither crop was touched by the other mode. The clip's own crop is
+                // still drawn, so the spinners show it (and can clear it) rather than hide it
+                // behind the frame crop
+                Assert.False(fx.Vm.FrameCropTarget);
+                Assert.Equal(0.1, fx.Vm.CropLeft);
+                Assert.Equal(0.2, fx.Session.Project.Output.Crop.Left);
+                Assert.Equal(0.1, Live(fx.Session, fx.Screen.Id).Transform.Crop.Left);
                 Assert.Null(FollowOf(fx.Session, fx.Screen.Id));
                 Assert.True(fx.Vm.ShowCropInsets);
+
+                // cleared, the clip has no crop of its own left and the rows reach the frame crop
+                fx.Vm.CropLeft = 0;
+                Assert.Null(Live(fx.Session, fx.Screen.Id).Transform.Crop);
+                Assert.True(fx.Vm.FrameCropTarget);
+                Assert.Equal(0.2, fx.Vm.CropLeft);
             });
         }
 
@@ -408,19 +425,19 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
-        public void Window_mode_ends_crop_mode_active()
+        public void Window_mode_ends_crop_draw()
         {
             WithWindowCapture(TwoWindows(), fx =>
             {
                 fx.Session.Select(fx.Screen.Id);
-                fx.Vm.CropModeActive = true;
-                Assert.True(fx.Vm.CropModeActive);
+                fx.Vm.CropDrawActive = true;
+                Assert.True(fx.Vm.CropDrawActive);
 
-                // the gizmo's crop drag is a conversation about the four insets, which this mode
-                // has none of
+                // drawing a crop is a conversation about the four insets, which this mode has
+                // none of
                 fx.Vm.CropFollowsWindow = true;
 
-                Assert.False(fx.Vm.CropModeActive);
+                Assert.False(fx.Vm.CropDrawActive);
             });
         }
 

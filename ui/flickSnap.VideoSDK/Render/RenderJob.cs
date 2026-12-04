@@ -234,8 +234,14 @@ namespace FlickSnap.VideoSDK.Render
             // Composition always runs at the canvas size; only the encoder (and the convert stage
             // feeding it) sees the cap, so every item's geometry stays exactly what the preview
             // showed and swscale does the one resample.
-            var (encodeWidth, encodeHeight) = CapSize(output.WidthPx, output.HeightPx, options.MaxHeight);
-            bool capped = encodeWidth != output.WidthPx || encodeHeight != output.HeightPx;
+            // The frame crop cuts the composed canvas: every frame is still composed on the whole
+            // canvas (so nothing moves or rescales), offset so the kept window lands at the
+            // surface's origin, and only the window is read back and encoded.
+            var frameWindow = FrameCrop.Resolve(output);
+            int frameWidth = frameWindow.Width;
+            int frameHeight = frameWindow.Height;
+            var (encodeWidth, encodeHeight) = CapSize(frameWidth, frameHeight, options.MaxHeight);
+            bool capped = encodeWidth != frameWidth || encodeHeight != frameHeight;
             long durationTicks = project.GetDurationTicks();
             if (durationTicks <= 0)
                 throw new InvalidOperationException("The project has no items — nothing to render.");
@@ -333,7 +339,10 @@ namespace FlickSnap.VideoSDK.Render
                         ThreadPriority.AboveNormal);
                     backend = composer.BackendName;
                     options.DiagnosticLog?.Invoke(
-                        $"RenderJob: {frameCount} frames at {output.WidthPx}x{output.HeightPx} " +
+                        $"RenderJob: {frameCount} frames at {frameWidth}x{frameHeight} " +
+                        (frameWidth != output.WidthPx || frameHeight != output.HeightPx
+                            ? $"(cropped from {output.WidthPx}x{output.HeightPx} at {frameWindow.X},{frameWindow.Y}) "
+                            : "") +
                         $"{output.FpsNum}/{output.FpsDen} fps on {backend}" +
                         (capped ? $", encoded at {encodeWidth}x{encodeHeight} (max height {options.MaxHeight})" : "") +
                         (hasAudio ? $", audio {output.SampleRate} Hz" : ", no audio"));
@@ -345,7 +354,7 @@ namespace FlickSnap.VideoSDK.Render
                         cache = new FrameTextureCache(composer.Factory);
                         frameSource = new SequentialFrameSource(project, cache, pool,
                             options.SidecarCacheDir);
-                        ring = composer.Factory.CreateReadbackRing(output.WidthPx, output.HeightPx,
+                        ring = composer.Factory.CreateReadbackRing(frameWidth, frameHeight,
                             ReadbackSlots, options.DiagnosticLog);
                     });
 
@@ -408,7 +417,7 @@ namespace FlickSnap.VideoSDK.Render
                     {
                         // swscale scales in the same pass that converts, so a capped render costs
                         // no extra copy — only the (cheaper, smaller) destination.
-                        converter = new Nv12Converter(output.WidthPx, output.HeightPx, encodeWidth, encodeHeight);
+                        converter = new Nv12Converter(frameWidth, frameHeight, encodeWidth, encodeHeight);
                         for (int i = 0; i < ConvertedFrames; i++)
                             yuvFrames.Add(new Nv12Frame(encodeWidth, encodeHeight));
                         options.DiagnosticLog?.Invoke(
@@ -470,8 +479,18 @@ namespace FlickSnap.VideoSDK.Render
                                     warp.ToProject(schedule?[(int)n]
                                         ?? TimeBase.FrameIndexToTicks(n, output.FpsNum, output.FpsDen)));
                                 var canvas = ring.Begin(slot);
-                                FrameComposer.Compose(project, tTicks, frameSource, canvas,
-                                    output.WidthPx, output.HeightPx);
+                                int frameSave = canvas.Save();
+                                try
+                                {
+                                    if (frameWindow.X != 0 || frameWindow.Y != 0)
+                                        canvas.Translate(-frameWindow.X, -frameWindow.Y);
+                                    FrameComposer.Compose(project, tTicks, frameSource, canvas,
+                                        output.WidthPx, output.HeightPx);
+                                }
+                                finally
+                                {
+                                    canvas.RestoreToCount(frameSave);
+                                }
                                 long t2 = Stopwatch.GetTimestamp();
                                 ulong fence = 0;
                                 if (bridge != null)

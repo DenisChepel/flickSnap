@@ -353,7 +353,7 @@ namespace FlickSnap.VideoSDK.Tests
 
             Assert.True(vm.Aspect169);
             Assert.False(vm.AspectOriginal);
-            Assert.Equal(0, vm.CropTotal); // the crop rows still read 0% — nothing was "edited"
+            Assert.Equal(0, vm.CropLeft + vm.CropTop + vm.CropRight + vm.CropBottom); // the crop rows still read 0% — nothing was "edited"
 
             // and the tile survives a re-read: the model stores the ratio exactly.
             session.ClearSelection();
@@ -760,49 +760,6 @@ namespace FlickSnap.VideoSDK.Tests
             vm.ApplyDrawnCrop(new CropDrawResult(0.1, 0.1, 0.1, 0.1, 1.0, 1080.0 / 1920.0));
 
             Assert.Equal(0.5 * 1920.0 / 1080.0, Live(session, webcamA.Id).Transform.ScaleY.Value, 6);
-        }
-
-        /// <summary>The crop row's reset dot: writing 0 into CropTotal removes the crop from every
-        /// linked segment, and the project is byte-identical to one that never had a crop ("no
-        /// crop" has one representation on disk).</summary>
-        [Fact]
-        public void CropReset_RemovesTheCropFromTheWholeRow()
-        {
-            var (session, vm) = NewInspector(out _, out var webcamA, out var webcamB, out _, out _);
-            session.Select(webcamA.Id);
-            var before = session.Project.ToJson();
-
-            // a crop from elsewhere (the gizmo's crop mode)
-            session.EditItems(new[] { webcamA.Id, webcamB.Id },
-                i => i.Transform.Crop = new CropRect { Left = 0.1, Bottom = 0.25 }, origin: null);
-            Assert.Equal(0.35, vm.CropTotal, 9);
-
-            vm.CropTotal = 0;
-
-            Assert.Null(Live(session, webcamA.Id).Transform.Crop);
-            Assert.Null(Live(session, webcamB.Id).Transform.Crop);
-            Assert.Equal(before, session.Project.ToJson());
-        }
-
-        /// <summary>Crop mode is per-selection UI state: changing the selection (or losing it)
-        /// always leaves the mode.</summary>
-        [Fact]
-        public void CropMode_EndsWhenTheSelectionChanges()
-        {
-            var (session, vm) = NewInspector(out var screen, out var webcamA, out _, out _, out _);
-            session.Select(webcamA.Id);
-
-            vm.CropModeActive = true;
-            Assert.True(vm.CropModeActive);
-
-            session.Select(screen.Id);
-            Assert.False(vm.CropModeActive);
-
-            // and a non-picture selection can never be in crop mode at all
-            session.Select(webcamA.Id);
-            vm.CropModeActive = true;
-            session.Select(session.Project.Items.First(i => i.Content is TextContent).Id);
-            Assert.False(vm.CropModeActive);
         }
 
         // ------------------------------------------------------------------------- transitions

@@ -501,6 +501,15 @@
                     Click="fitToContent_Click"
                     IconPath="{StaticResource IconFitToContent}"
                     ToolTip.Tip="Resize video canvas to selected clip" />
+                <!--  the frame crop (OutputSettings.Crop): toggles its edit mode on the preview;
+                      the tip and the reset menu are set from code (localized)  -->
+                <controls:ToolButton
+                    x:Name="btnCropFrame"
+                    Margin="2,0,0,0"
+                    VerticalAlignment="Center"
+                    Classes="wide"
+                    Click="cropFrame_Click"
+                    IconPath="{StaticResource IconCrop}" />
             </StackPanel>
 
             <StackPanel>

@@ -526,6 +526,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         private bool _showRotation;
         private bool _showMask;
         private bool _showCrop;
+        private bool _frameCropItem;
         private bool _showText;
         private bool _showAudio;
         private bool _showTransitions;
@@ -547,7 +548,6 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         private bool _aspectStretch;
         private double _customAspectW = 16;
         private double _customAspectH = 9;
-        private bool _cropModeActive;
         private bool _cropDrawActive;
 
         private bool _maskSquare = true;
@@ -1221,11 +1221,15 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             set
             {
                 value = Clamp(value, 0, MaxCropInset);
+                if (FrameCropTarget)
+                    value = Math.Min(value, Project.MaxFrameCropSum - _cropRight);
                 if (!Set(ref _cropLeft, value) || _syncing)
                     return;
 
-                OnPropertyChanged(nameof(CropTotal));
-                EditPlacement("sel:cropl", i => SetCrop(i, c => c.Left = value));
+                if (FrameCropTarget)
+                    EditFrameCrop("l", c => c.Left = value);
+                else
+                    EditPlacement("sel:cropl", i => SetCrop(i, c => c.Left = value));
             }
         }
 
@@ -1235,11 +1239,15 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             set
             {
                 value = Clamp(value, 0, MaxCropInset);
+                if (FrameCropTarget)
+                    value = Math.Min(value, Project.MaxFrameCropSum - _cropBottom);
                 if (!Set(ref _cropTop, value) || _syncing)
                     return;
 
-                OnPropertyChanged(nameof(CropTotal));
-                EditPlacement("sel:cropt", i => SetCrop(i, c => c.Top = value));
+                if (FrameCropTarget)
+                    EditFrameCrop("t", c => c.Top = value);
+                else
+                    EditPlacement("sel:cropt", i => SetCrop(i, c => c.Top = value));
             }
         }
 
@@ -1249,11 +1257,15 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             set
             {
                 value = Clamp(value, 0, MaxCropInset);
+                if (FrameCropTarget)
+                    value = Math.Min(value, Project.MaxFrameCropSum - _cropLeft);
                 if (!Set(ref _cropRight, value) || _syncing)
                     return;
 
-                OnPropertyChanged(nameof(CropTotal));
-                EditPlacement("sel:cropr", i => SetCrop(i, c => c.Right = value));
+                if (FrameCropTarget)
+                    EditFrameCrop("r", c => c.Right = value);
+                else
+                    EditPlacement("sel:cropr", i => SetCrop(i, c => c.Right = value));
             }
         }
 
@@ -1263,25 +1275,15 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             set
             {
                 value = Clamp(value, 0, MaxCropInset);
+                if (FrameCropTarget)
+                    value = Math.Min(value, Project.MaxFrameCropSum - _cropTop);
                 if (!Set(ref _cropBottom, value) || _syncing)
                     return;
 
-                OnPropertyChanged(nameof(CropTotal));
-                EditPlacement("sel:cropb", i => SetCrop(i, c => c.Bottom = value));
-            }
-        }
-
-        /// <summary>Sum of the four crop insets: 0 means "no crop", anything else lights the crop
-        /// row's reset dot. Writing 0 removes the crop entirely (the dot's reset click).</summary>
-        public double CropTotal
-        {
-            get => _cropLeft + _cropTop + _cropRight + _cropBottom;
-            set
-            {
-                if (_syncing || value != 0 || CropTotal == 0)
-                    return;
-
-                EditPlacement("sel:cropclear", i => TransformOf(i).Crop = null, origin: null);
+                if (FrameCropTarget)
+                    EditFrameCrop("b", c => c.Bottom = value);
+                else
+                    EditPlacement("sel:cropb", i => SetCrop(i, c => c.Bottom = value));
             }
         }
 
@@ -1339,12 +1341,49 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         /// <summary>The inset spinners stand still while a crop is being drawn: they read zero then
         /// (the whole picture is on show), and a typed value would race the drag that is about to
         /// replace all four.</summary>
-        public bool CropInsetsEditable => !_cropDrawActive;
+        public bool CropInsetsEditable => !_cropDrawActive || FrameCropTarget;
+
+        /// <summary>
+        /// Whether the hand-set crop of this selection is the FRAME crop
+        /// (<see cref="OutputSettings.Crop"/>): a clip of a recording's screen stream with its crop
+        /// set by hand. Its insets then cut the whole composed video — the wallpaper, every piece
+        /// of the recording and every overlay — without moving or rescaling anything, and "Draw
+        /// crop" drags the frame's edges. Every other picture (a webcam, an image) keeps its own
+        /// per-item crop, and a followed window keeps measuring its insets against the window.
+        /// </summary>
+        public bool FrameCropTarget => _frameCropItem && !_cropFollowsWindow;
+
+        /// <summary>The frame crop's note under the crop rows.</summary>
+        public bool ShowFrameCropHint => _showCrop && FrameCropTarget;
+
+        public string CropDrawTip => FrameCropTarget
+            ? FlickSnap.Localization.Loc.T("Video_FrameCropDrawTip")
+            : FlickSnap.Localization.Loc.T("Video_CropDrawTip");
+
+        /// <summary>One frame-crop inset write. Spinner-held like the per-item insets (origin is
+        /// this panel), with a coalesce key per side so holding a spinner is one undo entry.</summary>
+        private void EditFrameCrop(string side, Action<CropRect> apply)
+        {
+            if (_session == null)
+                return;
+
+            // reached through a placement-locked row it is refused like every placement edit,
+            // and the spinner shows the model again
+            if (_placementLocked)
+            {
+                Sync();
+                return;
+            }
+
+            var crop = _session.Project.Output.Crop?.Clone() ?? new CropRect();
+            apply(crop);
+            _session.SetFrameCrop(crop, "sel:framecrop" + side, this);
+        }
 
         /// <summary>
         /// True while the preview is in "Draw crop" mode: the selected item's row is shown alone,
         /// unzoomed and uncropped, and a drag across it sets all four insets at once
-        /// (<see cref="ApplyDrawnCrop"/>). Pure UI state, like <see cref="CropModeActive"/>: the
+        /// (<see cref="ApplyDrawnCrop"/>). Pure UI state: the
         /// spinners read zero for the duration but nothing is written until the drag lands, so
         /// leaving the mode any other way (Escape, the toggle, a new selection) puts the crop the
         /// item had straight back. Cleared whenever the selection changes.
@@ -1364,9 +1403,6 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                     return;
 
                 _cropDrawActive = value;
-                if (value)
-                    CropModeActive = false; // the gizmo's crop drag and this are two ways to one end
-
                 OnPropertyChanged(nameof(CropDrawActive));
                 OnPropertyChanged(nameof(CropInsetsEditable));
                 SyncCropInsets(SelectedItem);
@@ -1421,12 +1457,12 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             _syncing = true;
             try
             {
-                var crop = _cropDrawActive ? new CropRect() : item?.Transform?.Crop ?? new CropRect();
+                var crop = FrameCropTarget ? _session?.Project?.Output?.Crop ?? new CropRect()
+                    : _cropDrawActive ? new CropRect() : item?.Transform?.Crop ?? new CropRect();
                 Set(ref _cropLeft, crop.Left, nameof(CropLeft));
                 Set(ref _cropTop, crop.Top, nameof(CropTop));
                 Set(ref _cropRight, crop.Right, nameof(CropRight));
                 Set(ref _cropBottom, crop.Bottom, nameof(CropBottom));
-                OnPropertyChanged(nameof(CropTotal));
             }
             finally
             {
@@ -1531,9 +1567,8 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             _cropFollowsWindow = true;
             RaiseCropSourceFlags();
 
-            // the gizmo's crop drag is a conversation about the four insets, which this mode has
-            // none of (mirrors the non-croppable clear in Sync)
-            CropModeActive = false;
+            // drawing a crop is a conversation about the four insets, which this mode has none of
+            // (mirrors the non-croppable clear in Sync)
             CropDrawActive = false;
 
             int id = pick.Id;
@@ -1551,6 +1586,12 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
         private void RaiseCropSourceFlags()
         {
+            OnPropertyChanged(nameof(FrameCropTarget));
+            OnPropertyChanged(nameof(ShowFrameCropHint));
+            OnPropertyChanged(nameof(CropDrawTip));
+            OnPropertyChanged(nameof(CropInsetsEditable));
+            // the spinners read the frame crop or the item's own, by mode
+            SyncCropInsets(SelectedItem);
             OnPropertyChanged(nameof(CropManual));
             OnPropertyChanged(nameof(CropFollowsWindow));
             OnPropertyChanged(nameof(CanFillVideoCanvas));
@@ -1753,15 +1794,6 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             return new WindowOption(follow.WindowId, Shorten(name, MaxWindowLabel - 10) + " (missing)",
                 name + " is not in this recording's window list, so no crop is applied.",
                 follow.Title ?? "", follow.App ?? "", follow.Pid);
-        }
-
-        /// <summary>True while the preview's gizmo is in crop mode (dragging the item's edges
-        /// adjusts the crop instead of the size). Pure UI state — nothing in the project changes
-        /// until a handle is dragged — cleared whenever the selection changes.</summary>
-        public bool CropModeActive
-        {
-            get => _cropModeActive;
-            set => Set(ref _cropModeActive, value);
         }
 
         /// <summary>Tile setter body: mask-tile semantics (only a true write applies).</summary>
@@ -2262,7 +2294,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         public bool ShowPlacementLock => _showPlacementLock;
 
         /// <summary>The button itself. Mirrors <see cref="Track.PlacementLocked"/>. Origin null, unlike
-        /// the toggles below: it changes which rows are enabled and ends crop mode, so the panel wants
+        /// the toggles below: it changes which rows are enabled and ends "Draw crop", so the panel wants
         /// its own re-read.</summary>
         public bool PlacementLocked
         {
@@ -3659,7 +3691,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
         /// <summary>
         /// Whether the panel is showing the voice recorder's settings instead of the selection's
-        /// properties. Pure UI state, like <see cref="CropModeActive"/>: nothing in the project
+        /// properties. Pure UI state, like <see cref="CropDrawActive"/>: nothing in the project
         /// changes with it, and it is cleared whenever the selection moves.
         /// </summary>
         public bool ShowVoiceRecorder => _showVoiceRecorder;
@@ -3779,8 +3811,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
         private void Session_SelectionChanged(object sender, EventArgs e)
         {
-            // crop mode is a conversation about one item; a new selection ends it.
-            CropModeActive = false;
+            // drawing a crop is a conversation about one item; a new selection ends it.
             CropDrawActive = false;
             // so is the recorder's settings mode, which is about the take the user is *about* to
             // record: picking a clip means they want that clip's properties back.
@@ -3796,10 +3827,31 @@ namespace FlickSnap.UI.VideoEditor.Inspector
             // our own write: the fields already hold what we sent, and re-reading mid-edit would
             // fight the control the user is holding down.
             if (ReferenceEquals(e.Origin, this))
+            {
+                // ...except the one write of ours that moves the crop rows to another crop: the
+                // last inset of a screen clip's own crop cleared, after which they reach the
+                // frame crop (see IsFrameCropItem)
+                if (_frameCropItem != (_showCrop && IsFrameCropItem(SelectedItem)))
+                {
+                    _frameCropItem = !_frameCropItem;
+                    RaiseCropSourceFlags();
+                }
                 return;
+            }
 
             Sync();
         }
+
+        /// <summary>Whether the item's hand-set crop is the frame crop: a clip of a recording's
+        /// screen stream with no crop of its own. A screen clip that still carries one (cut before
+        /// the frame crop existed, or left by the window follow's insets) keeps showing that one,
+        /// since it is still drawn: the rows edit it and clear it, and once it is gone they reach
+        /// the frame crop.</summary>
+        private bool IsFrameCropItem(Item item) =>
+            item?.Content is MediaContent media
+            && FrameCrop.IsEmpty(item.Transform?.Crop)
+            && _session?.Project?.Sources?.FirstOrDefault(src => src.Id == media.SourceId) is { } source
+            && FrameComposer.PlaysScreen(source, item);
 
         /// <summary>A rolled-back mutation leaves the model as it was — including one of ours, whose
         /// echo the origin check above skips — so re-read unconditionally.</summary>
@@ -3848,6 +3900,8 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 // as Unlocked without a tile ever being offered, so the section is not needed as
                 // the route to that state either.
                 var isCroppable = isPicture && item.Content is not BackgroundContent;
+                // a clip of a recording's screen stream: its hand-set crop is the frame crop
+                _frameCropItem = isCroppable && IsFrameCropItem(item);
                 // an obscure box is placed, sized, turned and faded like a picture, but it has no
                 // pixels of its own: no mask, crop, ratio, surround or effect applies to it
                 var isObscure = item?.Content is ObscureContent;
@@ -3877,6 +3931,10 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                     nameof(ShowRotation));
                 Set(ref _showMask, isPicture, nameof(ShowMask));
                 Set(ref _showCrop, isCroppable, nameof(ShowCrop), nameof(ShowCropDraw));
+                OnPropertyChanged(nameof(FrameCropTarget));
+                OnPropertyChanged(nameof(ShowFrameCropHint));
+                OnPropertyChanged(nameof(CropDrawTip));
+                OnPropertyChanged(nameof(CropInsetsEditable));
                 Set(ref _showText, isText, nameof(ShowText));
                 Set(ref _showAudio, isAudio, nameof(ShowAudio));
                 // an obscure box animates by fading the obscuring itself (a ramp of its own value,
@@ -4115,11 +4173,8 @@ namespace FlickSnap.UI.VideoEditor.Inspector
 
                 SyncAspect(item);
 
-                // crop mode only means anything while a croppable picture is selected, and
-                // drawing one only while its crop is set by hand; locking the row ends both, and
-                // so does an undo that lands on a locked one
-                if (!isCroppable || _placementLocked)
-                    CropModeActive = false;
+                // drawing a crop only means anything while its crop is set by hand; locking the
+                // row ends it, and so does an undo that lands on a locked one
                 if (!ShowCropDraw || _placementLocked)
                     CropDrawActive = false;
 

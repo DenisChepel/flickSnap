@@ -49,7 +49,16 @@ namespace FlickSnap.UI.VideoEditor
         /// <summary>Whether the current snapshot holds a looping wallpaper on a visible row — the
         /// preview's repaint gate for the playhead (see <see cref="PositionTicks"/>).</summary>
         private bool _animatedBackground;
+
+        /// <summary>The size of what is on show, in video pixels: the frame crop's window, or the
+        /// whole canvas while the frame crop is being edited.</summary>
         private Size _videoPixelSize;
+
+        /// <summary>The output canvas, and the frame crop's window into it, in canvas
+        /// pixels.</summary>
+        private Size _canvasPixelSize;
+        private Rect _frameWindowPx;
+        private bool _frameCropEditing;
         private long _positionTicks;
         private int _renderPending;
         private bool _sawFirstFrame;
@@ -88,6 +97,7 @@ namespace FlickSnap.UI.VideoEditor
             ZoomFocus = new ZoomFocusControl();
             ShapeHandles = new ShapeHandlesControl();
             CropDraw = new CropDrawControl { IsVisible = false };
+            FrameCrop = new FrameCropControl { IsVisible = false };
 
             Children.Add(_surface);
             Children.Add(PosterImage);
@@ -95,6 +105,7 @@ namespace FlickSnap.UI.VideoEditor
             Children.Add(ZoomFocus);
             Children.Add(ShapeHandles); // on top: its handles may sit past the video rect's edge
             Children.Add(CropDraw);
+            Children.Add(FrameCrop);
             AddHandler(PointerPressedEvent, BeginSpacePan, RoutingStrategies.Tunnel);
 
             PointerPressed += OnCanvasPressed;
@@ -123,6 +134,39 @@ namespace FlickSnap.UI.VideoEditor
         /// <see cref="CropDrawItemId"/> names an item.</summary>
         public CropDrawControl CropDraw { get; }
 
+        /// <summary>The frame crop's edge handles, up (over the whole preview) only while
+        /// <see cref="FrameCropEditing"/>.</summary>
+        public FrameCropControl FrameCrop { get; }
+
+        /// <summary>
+        /// While true the whole uncropped canvas is on show and <see cref="FrameCrop"/> takes the
+        /// presses: the frame crop is edited by dragging its edges, the dimmed band showing what
+        /// is cut. The other overlays stand down. Pure view state.
+        /// </summary>
+        public bool FrameCropEditing
+        {
+            get => _frameCropEditing;
+            set
+            {
+                if (_frameCropEditing == value)
+                    return;
+
+                _frameCropEditing = value;
+                if (!value)
+                    FrameCrop.Cancel();
+                FrameCrop.IsVisible = value;
+                UpdateShownSize();
+                InvalidateArrange();
+                RequestRender();
+            }
+        }
+
+        /// <summary>The whole output canvas on screen as of the last arrange, in local
+        /// coordinates: <see cref="VideoRect"/> is the part of it that is on show (the frame
+        /// crop's window), and every overlay places items against this one, because item geometry
+        /// is measured against the canvas, not the cropped frame.</summary>
+        public Rect CanvasRect { get; private set; }
+
         /// <summary>
         /// The item a crop is being drawn on, or <see cref="Guid.Empty"/> for the normal preview.
         /// While set, the picture is composed from an isolated copy of the project — that item's row
@@ -142,6 +186,7 @@ namespace FlickSnap.UI.VideoEditor
                 _cropDrawProject = CropDrawMath.BuildIsolatedProject(_project, value);
                 CropDraw.Reset();
                 CropDraw.IsVisible = value != Guid.Empty;
+                UpdateShownSize(); // the whole canvas is on show while a crop is drawn
                 InvalidateArrange();
                 RequestRender();
             }
@@ -323,12 +368,47 @@ namespace FlickSnap.UI.VideoEditor
             Dispatcher.UIThread.Post(() => PosterImage.IsVisible = false);
         }
 
-        /// <summary>Sets the screen frame size in pixels once the media is open.</summary>
-        public void SetVideo(Size pixelSize)
+        /// <summary>Sets the output canvas size in pixels, with no frame crop.</summary>
+        public void SetVideo(Size pixelSize) =>
+            SetVideo(pixelSize, new Rect(pixelSize));
+
+        /// <summary>Sets the output canvas size and the frame crop's window into it, both in
+        /// canvas pixels.</summary>
+        public void SetVideo(Size canvasPixelSize, Rect frameWindowPx)
         {
-            _videoPixelSize = pixelSize;
+            if (frameWindowPx.Width <= 0 || frameWindowPx.Height <= 0)
+                frameWindowPx = new Rect(canvasPixelSize);
+            if (_canvasPixelSize == canvasPixelSize && _frameWindowPx == frameWindowPx)
+                return;
+
+            _canvasPixelSize = canvasPixelSize;
+            _frameWindowPx = frameWindowPx;
+            UpdateShownSize();
             InvalidateArrange();
             RequestRender();
+        }
+
+        /// <summary>The window on show: the frame crop's, or the whole canvas while it is being
+        /// edited or while a crop is drawn on one item (whose picture may reach past the frame
+        /// crop, and must not be cut blind).</summary>
+        private Rect ShownWindowPx => _frameCropEditing || _cropDrawItemId != Guid.Empty
+            ? new Rect(_canvasPixelSize)
+            : _frameWindowPx;
+
+        private void UpdateShownSize() => _videoPixelSize = ShownWindowPx.Size;
+
+        /// <summary>The whole canvas on screen, given the shown window's on-screen rect.</summary>
+        private Rect CanvasRectFor(Rect videoRect)
+        {
+            var window = ShownWindowPx;
+            if (window.Width <= 0 || window.Height <= 0 || videoRect.Width <= 0 || videoRect.Height <= 0
+                || window == new Rect(_canvasPixelSize))
+                return videoRect; // no crop on show: the canvas is the frame, exactly
+
+            double sx = videoRect.Width / window.Width;
+            double sy = videoRect.Height / window.Height;
+            return new Rect(videoRect.X - window.X * sx, videoRect.Y - window.Y * sy,
+                _canvasPixelSize.Width * sx, _canvasPixelSize.Height * sy);
         }
 
         // ====================================================================
@@ -363,6 +443,7 @@ namespace FlickSnap.UI.VideoEditor
                     ZoomFocus.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
                     ShapeHandles.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
                     CropDraw.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
+                    FrameCrop.SetValue(CursorProperty, PanCursor, BindingPriority.Animation),
                 };
                 return;
             }
@@ -477,12 +558,16 @@ namespace FlickSnap.UI.VideoEditor
                 return;
 
             var videoRect = VideoRect;
-            if (videoRect.Width <= 0 || videoRect.Height <= 0)
+            var canvasRect = CanvasRect;
+            if (videoRect.Width <= 0 || videoRect.Height <= 0 || canvasRect.Width <= 0 || canvasRect.Height <= 0)
                 return;
 
+            // what the frame crop cuts away is not on screen, so nothing there can be clicked
             var p = e.GetPosition(this);
-            var hit = ItemPlacement.HitTest(_session.Project, ComposedTicks(_session.Project),
-                p.X - videoRect.X, p.Y - videoRect.Y, videoRect.Width, videoRect.Height);
+            var hit = videoRect.Contains(p)
+                ? ItemPlacement.HitTest(_session.Project, ComposedTicks(_session.Project),
+                    p.X - canvasRect.X, p.Y - canvasRect.Y, canvasRect.Width, canvasRect.Height)
+                : null;
 
             if (hit != null)
                 _session.Select(hit.Id);
@@ -524,11 +609,12 @@ namespace FlickSnap.UI.VideoEditor
                     return;
 
                 var videoRect = _owner.VideoRect;
-                if (videoRect.Width < 1 || videoRect.Height < 1)
+                var canvasRect = _owner.CanvasRect;
+                if (videoRect.Width < 1 || videoRect.Height < 1 || canvasRect.Width < 1 || canvasRect.Height < 1)
                     return;
 
                 context.Custom(new PreviewDrawOperation(
-                    new Rect(Bounds.Size), videoRect, _owner._gpu, player, project));
+                    new Rect(Bounds.Size), canvasRect, videoRect, _owner._gpu, player, project));
             }
         }
 
@@ -569,30 +655,49 @@ namespace FlickSnap.UI.VideoEditor
             var videoRect = ComputeVideoRect(finalSize, out var zoom);
             SetZoomScale(zoom);
 
-            // the poster is the recording's own first frame, so it goes exactly where the composed
-            // picture will — including the letterbox gap, or it would jump on the first frame.
-            PosterImage.Arrange(videoRect);
+            var canvasRect = CanvasRectFor(videoRect);
 
-            if (videoRect != VideoRect)
+            // the poster is the recording's own first frame, so it goes exactly where the composed
+            // picture will — including the letterbox gap, or it would jump on the first frame —
+            // cut to the frame crop's window like the picture is.
+            PosterImage.Arrange(canvasRect);
+            PosterImage.Clip = canvasRect == videoRect ? null
+                : new RectangleGeometry(new Rect(videoRect.X - canvasRect.X, videoRect.Y - canvasRect.Y,
+                    videoRect.Width, videoRect.Height));
+
+            if (videoRect != VideoRect || canvasRect != CanvasRect)
             {
                 // the surface's own bounds do not change when only the letterbox does (a Fit
                 // toggle), so nothing else would repaint the picture into its new rectangle.
                 VideoRect = videoRect;
+                CanvasRect = canvasRect;
                 RequestRender();
             }
 
-            Gizmo.CanvasRect = videoRect;
-            Gizmo.Arrange(ResolveGizmoRect(videoRect));
+            // the overlays place items against the whole canvas (item geometry is canvas-relative);
+            // while the frame crop is edited they all stand down
+            var overlayRect = _frameCropEditing ? default : canvasRect;
 
-            ZoomFocus.CanvasRect = videoRect;
-            ZoomFocus.Arrange(ResolveZoomFocusRect(videoRect));
+            Gizmo.CanvasRect = canvasRect;
+            // the selection is drawn and hit only over the part of the canvas on show
+            Gizmo.VisibleRect = canvasRect == videoRect ? null : videoRect;
+            Gizmo.Arrange(ResolveGizmoRect(overlayRect));
 
-            ShapeHandles.CanvasRect = videoRect;
-            ShapeHandles.Arrange(ResolveShapeHandlesRect(finalSize, videoRect));
+            ZoomFocus.CanvasRect = canvasRect;
+            ZoomFocus.Arrange(ResolveZoomFocusRect(overlayRect));
 
-            CropDraw.CanvasRect = videoRect;
-            ResolveCropDrawTarget(videoRect);
+            ShapeHandles.CanvasRect = canvasRect;
+            ShapeHandles.Arrange(ResolveShapeHandlesRect(finalSize, overlayRect));
+
+            CropDraw.CanvasRect = canvasRect;
+            ResolveCropDrawTarget(canvasRect);
             CropDraw.Arrange(_cropDrawItemId != Guid.Empty ? full : new Rect(0, 0, 0, 0));
+
+            FrameCrop.CanvasRect = canvasRect;
+            FrameCrop.CanvasPixelSize = _canvasPixelSize;
+            FrameCrop.SetCrop(_session?.Project?.Output?.Crop);
+            FrameCrop.Arrange(_frameCropEditing ? full : new Rect(0, 0, 0, 0));
+            FrameCrop.InvalidateVisual();
 
             return finalSize;
         }

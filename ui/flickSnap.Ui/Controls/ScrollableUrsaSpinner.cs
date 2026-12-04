@@ -92,6 +92,20 @@ namespace FlickSnap.UI.Controls
                 decrease.Focusable = false;
         }
 
+        /// <summary>A typed "-0" parses to negative zero, which equals 0, so neither a clamp at 0
+        /// nor a later "0" (no change) would ever replace it, and the box went on showing "-0".
+        /// Zero is read and shown unsigned.</summary>
+        protected override bool ParseText(string text, out double number)
+        {
+            var parsed = base.ParseText(text, out number);
+            if (parsed && number == 0)
+                number = 0d;
+            return parsed;
+        }
+
+        protected override string ValueToString(double? value) =>
+            base.ValueToString(value == 0 ? 0d : value);
+
         private void OnTunnelPointerWheelChanged(object sender, PointerWheelEventArgs e)
         {
             e.Handled = true;

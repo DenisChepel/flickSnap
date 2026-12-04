@@ -350,7 +350,6 @@ namespace FlickSnap.VideoSDK.Tests
             ("CropTop", fx => fx.Screen, null, vm => vm.CropTop = 0.1, vm => vm.CropTop, nameof(SelectedItemViewModel.CropTop)),
             ("CropRight", fx => fx.Screen, null, vm => vm.CropRight = 0.1, vm => vm.CropRight, nameof(SelectedItemViewModel.CropRight)),
             ("CropBottom", fx => fx.Screen, null, vm => vm.CropBottom = 0.1, vm => vm.CropBottom, nameof(SelectedItemViewModel.CropBottom)),
-            ("CropTotal reset", fx => fx.Screen, fx => fx.Vm.CropLeft = 0.1, vm => vm.CropTotal = 0, vm => vm.CropLeft, nameof(SelectedItemViewModel.CropTotal)),
             ("Aspect 16:9", fx => fx.Webcam, null, vm => vm.Aspect169 = true, vm => vm.Aspect169, nameof(SelectedItemViewModel.Aspect169)),
             ("Aspect 1:1", fx => fx.Webcam, null, vm => vm.Aspect11 = true, vm => vm.Aspect11, nameof(SelectedItemViewModel.Aspect11)),
             ("Aspect 4:5", fx => fx.Webcam, null, vm => vm.Aspect45 = true, vm => vm.Aspect45, nameof(SelectedItemViewModel.Aspect45)),
@@ -630,16 +629,10 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
-        public void Locking_ends_crop_mode_and_crop_draw()
+        public void Locking_ends_crop_draw()
         {
             var fx = new Fixture();
             fx.Session.Select(fx.Screen.Id);
-            fx.Vm.CropModeActive = true;
-
-            fx.Vm.PlacementLocked = true;
-            Assert.False(fx.Vm.CropModeActive);
-
-            fx.Vm.PlacementLocked = false;
             fx.Vm.CropDrawActive = true;
             Assert.True(fx.Vm.CropDrawActive);
 

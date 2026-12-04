@@ -453,6 +453,74 @@ namespace FlickSnap.VideoSDK.Tests
             }
         }
 
+        /// <summary>
+        /// Under a frame crop the preview composes the whole canvas and clips it to the crop's
+        /// window, with the chrome around that, while the render's surface is the window. A box at
+        /// the window's edge must find the frame's edge at the crop in both, so neither pulls in
+        /// what lies past it and the two agree.
+        /// </summary>
+        [Theory]
+        [InlineData(ObscureKind.Blur)]
+        [InlineData(ObscureKind.Mosaic)]
+        public void Under_a_frame_crop_the_backdrop_stops_at_the_crop_in_preview_and_render(ObscureKind kind)
+        {
+            var p = NewProject();
+            p.Output.Crop = new CropRect { Left = 0.25, Top = 0.25 };
+            AddItem(p, AddVideoTrack(p, 0), new SolidContent { Color = "#FF000000" });
+            // a box flush with the window's top-left corner, strong enough to reach well past it
+            AddItem(p, AddVideoTrack(p, 1), new ObscureContent { Kind = kind, Strength = 16 },
+                new Transform { X = 48.0 / W, Y = 48.0 / H, Scale = 32.0 / W, ScaleY = 32.0 / H });
+            var window = FrameCrop.Resolve(p.Output);
+            Assert.Equal((32, 32), (window.X, window.Y));
+
+            using var factory = new CpuSurfaceFactory();
+
+            // the preview: the whole canvas, clipped to the window, the "chrome" green around it
+            using var preview = factory.CreateSurface(W, H);
+            preview.Canvas.Clear(new SKColor(0, 255, 0));
+            preview.Canvas.Save();
+            preview.Canvas.ClipRect(SKRect.Create(window.X, window.Y, window.Width, window.Height));
+            FrameComposer.Compose(p, 5 * Sec, null, preview.Canvas, W, H);
+            preview.Canvas.Restore();
+            var previewPx = Read(factory, preview, W, H);
+
+            // the render: the window's own surface, the canvas offset past the cut edges
+            using var render = factory.CreateSurface(window.Width, window.Height);
+            render.Canvas.Translate(-window.X, -window.Y);
+            FrameComposer.Compose(p, 5 * Sec, null, render.Canvas, W, H);
+            var renderPx = Read(factory, render, window.Width, window.Height);
+
+            for (int y = 0; y < 32; y++)
+            {
+                for (int x = 0; x < 32; x++)
+                {
+                    var shown = Px(previewPx, window.X + x, window.Y + y);
+                    var encoded = Px(renderPx, x, y, window.Width);
+                    Assert.True(shown.G < 8, $"chrome green bled into the frame at ({x},{y}): {shown.G}");
+                    Assert.True(Math.Abs(shown.R - encoded.R) <= 2 && Math.Abs(shown.G - encoded.G) <= 2
+                        && Math.Abs(shown.B - encoded.B) <= 2,
+                        $"preview {shown} and render {encoded} differ at ({x},{y})");
+                }
+            }
+        }
+
+        private static byte[] Read(ISurfaceFactory factory, SKSurface surface, int width, int height)
+        {
+            int rowBytes = width * 4;
+            var native = Marshal.AllocHGlobal(rowBytes * height);
+            try
+            {
+                Assert.True(factory.TryReadPixels(surface, width, height, native, rowBytes));
+                var pixels = new byte[rowBytes * height];
+                Marshal.Copy(native, pixels, 0, pixels.Length);
+                return pixels;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(native);
+            }
+        }
+
         // ------------------------------------------------------------------------------- GPU
 
         /// <summary>The backdrop filters run on the GPU in the render and the preview, and on the

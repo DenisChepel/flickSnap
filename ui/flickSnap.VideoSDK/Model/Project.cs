@@ -193,6 +193,14 @@ public sealed class Project
                 errors.Add($"Output frame rate {output.FpsNum}/{output.FpsDen} is not a positive rational.");
             if (output.SampleRate <= 0)
                 errors.Add($"Output sample rate {output.SampleRate} is not positive.");
+            if (output.Crop is { } crop && !(IsFrameInset(crop.Left) && IsFrameInset(crop.Right)
+                    && IsFrameInset(crop.Top) && IsFrameInset(crop.Bottom)
+                    && crop.Left + crop.Right <= MaxFrameCropSum + FrameCropTolerance
+                    && crop.Top + crop.Bottom <= MaxFrameCropSum + FrameCropTolerance))
+            {
+                errors.Add($"Output crop {crop.Left}/{crop.Top}/{crop.Right}/{crop.Bottom} is outside " +
+                    $"0..{MaxFrameCropSum} per axis.");
+            }
         }
 
         var sources = Sources ?? new List<Source>();
@@ -488,6 +496,16 @@ public sealed class Project
         }
     }
 
+    /// <summary>The most of one axis the frame crop may cut away, both sides together.</summary>
+    public const double MaxFrameCropSum = 0.95;
+
+    /// <summary>Rounding slack on <see cref="MaxFrameCropSum"/>: an inset set to "what the other
+    /// side leaves" can sum a ulp past it.</summary>
+    private const double FrameCropTolerance = 1e-9;
+
+    // negated comparison so NaN fails rather than sailing through
+    private static bool IsFrameInset(double value) => value >= 0 && value <= MaxFrameCropSum;
+
     private static void CheckLineCoord(List<string> errors, Guid itemId, string name, double value)
     {
         // negated comparison so NaN fails the check rather than sailing through.
@@ -515,4 +533,14 @@ public sealed class OutputSettings
 
     /// <summary>Audio output sample rate in Hz.</summary>
     public int SampleRate { get; set; }
+
+    /// <summary>
+    /// The frame crop, or null for none: fractional insets of the canvas cut off the composed
+    /// picture after everything (wallpaper, every clip, every overlay) has been drawn. Nothing
+    /// moves or rescales: the items keep their placement on the <see cref="WidthPx"/> x
+    /// <see cref="HeightPx"/> canvas, and the video is simply that canvas with its edges cut
+    /// away. <c>FrameCrop.Resolve</c> turns it into the pixel window the render encodes and the
+    /// preview shows. An all-zero crop is stored as null, so "no crop" has one shape on disk.
+    /// </summary>
+    public CropRect Crop { get; set; }
 }

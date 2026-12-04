@@ -1187,7 +1187,7 @@
                         HorizontalContentAlignment="Center"
                         IsChecked="{Binding CropDrawActive, Mode=TwoWay}"
                         IsVisible="{Binding ShowCropDraw}"
-                        ToolTip.Tip="Drag a rectangle on the preview to crop to it (Esc cancels)">
+                        ToolTip.Tip="{Binding CropDrawTip}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <Path
                                 Width="14"
@@ -1199,6 +1199,16 @@
                             <TextBlock VerticalAlignment="Center" Text="Draw crop" />
                         </StackPanel>
                     </ToggleButton>
+
+                    <!--  on a recording's screen clip the hand-set crop cuts the whole frame
+                          (SelectedItemViewModel.FrameCropTarget); say so, since it reaches past
+                          the selected clip  -->
+                    <TextBlock
+                        Margin="0,2,0,4"
+                        Classes="dim"
+                        IsVisible="{Binding ShowFrameCropHint}"
+                        Text="{loc:T Video_FrameCropHint}"
+                        TextWrapping="Wrap" />
 
                     <!--  the insets are offered in both modes: with a window followed they are
                           read as fractions OF THE WINDOW, which is how a title bar gets cut off
@@ -1213,6 +1223,7 @@
                         <TextBlock Classes="label" Text="Left" />
                         <controls:ThemedSpinner
                             DisplayScale="100"
+                            EmptyValue="0"
                             Max="0.95"
                             Min="0"
                             SpinAmount="0.01"
@@ -1230,6 +1241,7 @@
                         <TextBlock Classes="label" Text="Top" />
                         <controls:ThemedSpinner
                             DisplayScale="100"
+                            EmptyValue="0"
                             Max="0.95"
                             Min="0"
                             SpinAmount="0.01"
@@ -1247,6 +1259,7 @@
                         <TextBlock Classes="label" Text="Right" />
                         <controls:ThemedSpinner
                             DisplayScale="100"
+                            EmptyValue="0"
                             Max="0.95"
                             Min="0"
                             SpinAmount="0.01"
@@ -1264,6 +1277,7 @@
                         <TextBlock Classes="label" Text="Bottom" />
                         <controls:ThemedSpinner
                             DisplayScale="100"
+                            EmptyValue="0"
                             Max="0.95"
                             Min="0"
                             SpinAmount="0.01"

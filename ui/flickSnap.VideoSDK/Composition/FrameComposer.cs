@@ -82,6 +82,9 @@ namespace FlickSnap.VideoSDK.Composition
             // edges again under the zoom and its rotation (see DrawObscure)
             var frameMatrix = target.TotalMatrix;
 
+            // the frame crop's window: what an obscure box's filters treat as the frame's edge
+            var frameWindow = FrameWindowOf(project, canvasWidth, canvasHeight);
+
             foreach (var track in tracks)
             {
                 // zoom rows above this track scale its whole picture about their focal points;
@@ -112,7 +115,7 @@ namespace FlickSnap.VideoSDK.Composition
                         if (!itemZoom.IsIdentity && item.Content is not KeyboardContent)
                             target.Concat(in itemZoom);
                         ComposeItem(project, item, timeTicks, frames, lanes, target, canvasWidth, canvasHeight,
-                            textScale, frameMatrix);
+                            textScale, frameMatrix, frameWindow);
                     }
                     finally
                     {
@@ -145,6 +148,20 @@ namespace FlickSnap.VideoSDK.Composition
             return fallback;
         }
 
+        /// <summary>The frame crop's window (<see cref="FrameCrop.Resolve"/>) on a canvas
+        /// <paramref name="canvasWidth"/> x <paramref name="canvasHeight"/>: the whole canvas when
+        /// there is no crop, or while the output is unknown.</summary>
+        private static SKRect FrameWindowOf(Project project, int canvasWidth, int canvasHeight)
+        {
+            if (project.Output is not { WidthPx: > 0, HeightPx: > 0 } output || FrameCrop.IsEmpty(output.Crop))
+                return SKRect.Create(canvasWidth, canvasHeight);
+
+            var window = FrameCrop.Resolve(output);
+            float sx = (float)canvasWidth / output.WidthPx;
+            float sy = (float)canvasHeight / output.HeightPx;
+            return SKRect.Create(window.X * sx, window.Y * sy, window.Width * sx, window.Height * sy);
+        }
+
         /// <summary>Canvas-height / output-height: what one output pixel of font size measures on
         /// this canvas (1.0 when composing at output resolution, or when the output is unknown).</summary>
         private static double TextScaleOf(Project project, double canvasHeight) =>
@@ -158,7 +175,7 @@ namespace FlickSnap.VideoSDK.Composition
 
         private static void ComposeItem(Project project, Item item, long timeTicks, IFrameSource frames,
             IReadOnlyDictionary<Guid, int> lanes, SKCanvas target, int canvasWidth, int canvasHeight,
-            double textScale, SKMatrix frameMatrix)
+            double textScale, SKMatrix frameMatrix, SKRect frameWindow)
         {
             var transform = item.Transform ?? new Transform();
             // a keystroke overlay spends its Entry/Exit on its rows, one clock each, inside
@@ -227,7 +244,7 @@ namespace FlickSnap.VideoSDK.Composition
                     // its Entry/Exit are ramps, which fx (a picture's arrival) deliberately skips:
                     // DrawObscure reads them itself to fade the obscuring in and out
                     DrawObscure(target, item, obscure, timeTicks, transform, opacity, frameMatrix,
-                        canvasWidth, canvasHeight, textScale);
+                        frameWindow, canvasWidth, canvasHeight, textScale);
                     break;
 
                 case ShapeContent shape:
@@ -929,10 +946,12 @@ namespace FlickSnap.VideoSDK.Composition
         ///
         /// <para>The layer works in <paramref name="frame"/> space — the output canvas as the
         /// caller mapped it, outside any zoom or rotation — so the filters can be told where the
-        /// frame ends: the backdrop is first cropped to the canvas and clamped at its edge. The
-        /// preview composes onto the window's own surface with the editor's chrome around the
-        /// frame, and a blur reaching past the frame edge would otherwise pull that chrome in; the
-        /// render's surface simply ends there, and the crop makes the two agree. It also means
+        /// frame ends: the backdrop is first cropped to the frame and clamped at its edge. The frame
+        /// is the frame crop's window (<paramref name="frameWindow"/>, the whole canvas without
+        /// one). The preview composes onto the window's own surface with the editor's chrome
+        /// around the frame (and, under a frame crop, the cut-away canvas clipped off), and a blur
+        /// reaching past the frame edge would otherwise pull that chrome in; the render's surface
+        /// simply ends there, and the crop makes the two agree. It also means
         /// mosaic cells stay square to the frame (as the image editor's stay square to the image)
         /// rather than turning with a rotated box; the grid is anchored at the box's corner.</para>
         ///
@@ -943,8 +962,8 @@ namespace FlickSnap.VideoSDK.Composition
         /// multiplies the same alpha.</para>
         /// </summary>
         private static void DrawObscure(SKCanvas target, Item item, ObscureContent obscure, long timeTicks,
-            Transform transform, double opacity, SKMatrix frame, int canvasWidth, int canvasHeight,
-            double textScale)
+            Transform transform, double opacity, SKMatrix frame, SKRect frameWindow, int canvasWidth,
+            int canvasHeight, double textScale)
         {
             double destW = transform.Scale * canvasWidth;
             double destH = (transform.ScaleY ?? transform.Scale) * canvasHeight;
@@ -981,7 +1000,8 @@ namespace FlickSnap.VideoSDK.Composition
                 // frame, origin at the anchor (a matrix filter scales about the origin)
                 target.SetMatrix(frame);
                 target.Translate(anchor.X, anchor.Y);
-                var canvas = SKRect.Create(-anchor.X, -anchor.Y, canvasWidth, canvasHeight);
+                var canvas = SKRect.Create(frameWindow.Left - anchor.X, frameWindow.Top - anchor.Y,
+                    frameWindow.Width, frameWindow.Height);
 
                 float strength = (float)(ObscureStrengthOf(obscure) * textScale);
                 using var filter = obscure.Kind == ObscureKind.Blur

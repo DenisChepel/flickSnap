@@ -334,6 +334,21 @@
   <data name="Video_FillCanvas" xml:space="preserve">
     <value>Fill Canvas</value>
   </data>
+  <data name="Video_CropDrawTip" xml:space="preserve">
+    <value>Drag a rectangle on the preview to crop to it (Esc cancels)</value>
+  </data>
+  <data name="Video_FrameCropDrawTip" xml:space="preserve">
+    <value>Drag the edges on the preview to crop the whole frame (Enter or Esc finishes)</value>
+  </data>
+  <data name="Video_FrameCropHint" xml:space="preserve">
+    <value>Crops the whole video: background, clips and overlays. Nothing is rescaled.</value>
+  </data>
+  <data name="Video_FrameCropTip" xml:space="preserve">
+    <value>Crop video: drag the edges on the preview to cut the whole frame. Nothing is rescaled. Enter or Esc finishes, Delete resets</value>
+  </data>
+  <data name="Video_FrameCropReset" xml:space="preserve">
+    <value>Reset video crop</value>
+  </data>
   <data name="Video_MoveResizeNeedsBackground" xml:space="preserve">
     <value>Add a visible Background track to move or resize the video.</value>
   </data>

@@ -29,15 +29,19 @@ namespace FlickSnap.UI.VideoEditor
         private readonly CompositionPlayer _player;
         private readonly Project _project;
         private readonly Rect _videoRect;
+        private readonly Rect _clipRect;
 
         /// <param name="bounds">The control's local bounds (Avalonia's dirty-rect bookkeeping).</param>
-        /// <param name="videoRect">The letterboxed video rectangle, in the control's coordinates:
-        /// the project's output canvas is composed into exactly this rectangle.</param>
-        public PreviewDrawOperation(Rect bounds, Rect videoRect, PreviewGpuState gpu,
+        /// <param name="canvasRect">The whole output canvas on screen, in the control's
+        /// coordinates: the project is composed into exactly this rectangle.</param>
+        /// <param name="clipRect">The part of it on show: the frame crop's window (the whole
+        /// canvas when there is no crop).</param>
+        public PreviewDrawOperation(Rect bounds, Rect canvasRect, Rect clipRect, PreviewGpuState gpu,
             CompositionPlayer player, Project project)
         {
             Bounds = bounds;
-            _videoRect = videoRect;
+            _videoRect = canvasRect;
+            _clipRect = clipRect;
             _gpu = gpu;
             _player = player;
             _project = project;
@@ -106,11 +110,11 @@ namespace FlickSnap.UI.VideoEditor
             int save = canvas.Save();
             try
             {
-                // Compose clears to black; the clip keeps that inside the video rectangle so the
-                // letterbox stays the panel's own background.
+                // Compose clears to black; the clip keeps that inside the frame so the letterbox
+                // stays the panel's own background, and cuts what the frame crop cuts away.
                 canvas.ClipRect(SKRect.Create(
-                    (float)_videoRect.X, (float)_videoRect.Y,
-                    (float)_videoRect.Width, (float)_videoRect.Height));
+                    (float)_clipRect.X, (float)_clipRect.Y,
+                    (float)_clipRect.Width, (float)_clipRect.Height));
                 canvas.Translate((float)_videoRect.X, (float)_videoRect.Y);
                 canvas.Scale((float)(_videoRect.Width / width), (float)(_videoRect.Height / height));
 

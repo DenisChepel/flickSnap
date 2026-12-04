@@ -84,6 +84,17 @@ namespace FlickSnap.UI.Controls
             set => SetValue(DisplayScaleProperty, value);
         }
 
+        /// <summary>What a box cleared to nothing commits, in model units; null reverts it to the
+        /// value it held.</summary>
+        public static readonly StyledProperty<double?> EmptyValueProperty =
+            AvaloniaProperty.Register<CompactSpinner, double?>(nameof(EmptyValue));
+
+        public double? EmptyValue
+        {
+            get => GetValue(EmptyValueProperty);
+            set => SetValue(EmptyValueProperty, value);
+        }
+
         private TextBox _textBox;
         private Button _spinUp;
         private Button _spinDown;
@@ -209,6 +220,9 @@ namespace FlickSnap.UI.Controls
             // The tolerance compare (not ==) absorbs any last-bit disagreement between Math.Round
             // and double.Parse of the formatted text; a NaN parse compares false and never commits.
             var scale = GetDisplayScaleSafe();
+            if (text.Length == 0 && EmptyValue is { } empty)
+                text = (empty * scale).ToString(CultureInfo.CurrentCulture);
+
             if (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var parsed) &&
                 Math.Abs(parsed - Math.Round(Value * scale, 2)) > 1e-9)
             {
@@ -220,7 +234,7 @@ namespace FlickSnap.UI.Controls
                     value = Math.Min(Max.Value, value);
                 if (Min.HasValue)
                     value = Math.Max(Min.Value, value);
-                SetCurrentValue(ValueProperty, value);
+                SetCurrentValue(ValueProperty, value == 0 ? 0d : value); // never a negative zero
             }
 
             // refresh the text; this also reverts it when parsing failed or the value was unchanged

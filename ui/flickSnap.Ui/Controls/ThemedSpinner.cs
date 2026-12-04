@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
+using Avalonia.Threading;
 using Ursa.Controls;
 
 namespace FlickSnap.UI.Controls
@@ -77,6 +78,17 @@ namespace FlickSnap.UI.Controls
             set => SetValue(SuffixProperty, value);
         }
 
+        /// <summary>What a field cleared to nothing and committed (Enter, or focus leaving) writes,
+        /// in model units; null leaves the value as it was and shows it again.</summary>
+        public static readonly StyledProperty<double?> EmptyValueProperty =
+            AvaloniaProperty.Register<ThemedSpinner, double?>(nameof(EmptyValue));
+
+        public double? EmptyValue
+        {
+            get => GetValue(EmptyValueProperty);
+            set => SetValue(EmptyValueProperty, value);
+        }
+
         /// <summary>What the stored value is multiplied by to be shown — 100 for a zoom held as a
         /// 1.0 factor and read as "100 %".</summary>
         public static readonly StyledProperty<double> DisplayScaleProperty =
@@ -147,6 +159,7 @@ namespace FlickSnap.UI.Controls
                 Bind(_compact, CompactSpinner.SnapToWholeNumberProperty, nameof(SnapToWholeNumber));
                 Bind(_compact, CompactSpinner.SuffixProperty, nameof(Suffix));
                 Bind(_compact, CompactSpinner.DisplayScaleProperty, nameof(DisplayScale));
+                Bind(_compact, CompactSpinner.EmptyValueProperty, nameof(EmptyValue));
             }
 
             if (_modern != null)
@@ -169,7 +182,7 @@ namespace FlickSnap.UI.Controls
             else if (change.Property == ValueProperty || change.Property == MinProperty ||
                      change.Property == MaxProperty || change.Property == SpinAmountProperty ||
                      change.Property == DisplayScaleProperty || change.Property == SuffixProperty ||
-                     change.Property == SnapToWholeNumberProperty)
+                     change.Property == SnapToWholeNumberProperty || change.Property == EmptyValueProperty)
                 SyncModern();
         }
 
@@ -183,10 +196,19 @@ namespace FlickSnap.UI.Controls
 
         private void OnModernValueChanged(object sender, ValueChangedEventArgs<double> e)
         {
-            if (_syncing || e.NewValue is not { } shown)
+            if (_syncing)
                 return;
 
-            SetCurrentValue(ValueProperty, shown / Scale);
+            if (e.NewValue is not { } shown)
+            {
+                // a field cleared to nothing with no EmptyValue: the value stands, and the box
+                // shows it again rather than staying blank over a value it no longer displays
+                Dispatcher.UIThread.Post(SyncModern);
+                return;
+            }
+
+            var value = shown / Scale;
+            SetCurrentValue(ValueProperty, value == 0 ? 0d : value); // never a negative zero
         }
 
         /// <summary>Everything Ursa is given is in display units, since that is the only unit it
@@ -208,6 +230,7 @@ namespace FlickSnap.UI.Controls
                 _modern.Maximum = Max is { } max ? max * scale : double.MaxValue;
                 _modern.Step = SpinAmount * scale;
                 _modern.SnapToWholeNumber = SnapToWholeNumber;
+                _modern.EmptyInputValue = EmptyValue is { } empty ? empty * scale : null;
 
                 // One decimal: the values here are a zoom percentage and a handful of pixel
                 // counts, where a second decimal is noise that only costs the field width. A

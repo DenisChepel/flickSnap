@@ -187,7 +187,6 @@ namespace FlickSnap.VideoSDK.Tests
             Assert.False(vm.AspectSelected);
             Assert.False(vm.AspectStretch);
             Assert.True(vm.AspectFill);
-            Assert.False(vm.CropModeActive);
 
             // and the model agrees: nothing ratio-shaped is stored for it
             var transform = LiveItem(session, id).Transform;

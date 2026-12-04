@@ -85,6 +85,22 @@ namespace FlickSnap.UI.Preview.Producers
                 if (canvasWidth <= 0 || canvasHeight <= 0)
                     return null;
 
+                // a frame crop shows only its window: the tile is the window fitted into the
+                // tile, and the whole canvas is composed at that scale, offset past the cut edges
+                var window = project.Output != null ? FrameCrop.Resolve(project.Output) : default;
+                int composeWidth = canvasWidth, composeHeight = canvasHeight;
+                float offsetX = 0, offsetY = 0;
+                if (window.Width > 0 && window.Height > 0
+                    && (window.Width != project.Output.WidthPx || window.Height != project.Output.HeightPx))
+                {
+                    double sx = (double)canvasWidth / window.Width;
+                    double sy = (double)canvasHeight / window.Height;
+                    composeWidth = Math.Max(1, (int)Math.Round(project.Output.WidthPx * sx));
+                    composeHeight = Math.Max(1, (int)Math.Round(project.Output.HeightPx * sy));
+                    offsetX = (float)(-window.X * sx);
+                    offsetY = (float)(-window.Y * sy);
+                }
+
                 if (ct.IsCancellationRequested)
                     return null;
 
@@ -96,7 +112,8 @@ namespace FlickSnap.UI.Preview.Producers
                 using var frames = new SequentialFrameSource(project, cache, null, request.SessionDir);
                 using var surface = factory.CreateSurface(canvasWidth, canvasHeight);
 
-                FrameComposer.Compose(project, timeTicks, frames, surface.Canvas, canvasWidth, canvasHeight);
+                surface.Canvas.Translate(offsetX, offsetY);
+                FrameComposer.Compose(project, timeTicks, frames, surface.Canvas, composeWidth, composeHeight);
                 surface.Canvas.Flush();
 
                 if (ct.IsCancellationRequested)
@@ -122,8 +139,9 @@ namespace FlickSnap.UI.Preview.Producers
         /// <see cref="CpuSurfaceFactory.CreateSurface"/> throws on).</summary>
         private static (int Width, int Height) CanvasFor(Project project, int maxWidth, int maxHeight)
         {
-            int outWidth = project.Output?.WidthPx ?? 0;
-            int outHeight = project.Output?.HeightPx ?? 0;
+            var window = project.Output != null ? FrameCrop.Resolve(project.Output) : default;
+            int outWidth = window.Width;
+            int outHeight = window.Height;
 
             if (outWidth <= 0 || outHeight <= 0)
                 return (maxWidth, maxHeight);

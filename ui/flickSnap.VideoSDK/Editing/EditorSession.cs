@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using FlickSnap.VideoSDK.Composition;
 using FlickSnap.VideoSDK.Model;
 using FlickSnap.VideoSDK.Playback;
 
@@ -461,6 +462,54 @@ namespace FlickSnap.VideoSDK.Editing
                 p.Output.HeightPx = h;
                 return true;
             }, failureValue: false);
+
+        /// <summary>
+        /// Sets the frame crop (<see cref="OutputSettings.Crop"/>), in one undo entry per
+        /// <paramref name="coalesceKey"/> run: fractional insets cut off the whole composed
+        /// picture, nothing moved or rescaled. Each inset is clamped to 0..
+        /// <see cref="Project.MaxFrameCropSum"/> and each axis's pair is scaled back into that
+        /// total; an all-zero crop is stored as null. False means nothing changed or validation
+        /// rolled the change back.
+        /// </summary>
+        public bool SetFrameCrop(CropRect crop, string coalesceKey = null, object origin = null) =>
+            Mutate("Crop Frame", ProjectChangeKind.Mapping, coalesceKey, origin, p =>
+            {
+                var next = NormalizeFrameCrop(crop);
+                var current = p.Output.Crop;
+                if (next == null ? FrameCrop.IsEmpty(current)
+                    : current != null && current.Left == next.Left && current.Top == next.Top
+                        && current.Right == next.Right && current.Bottom == next.Bottom)
+                    return false;
+
+                p.Output.Crop = next;
+                return true;
+            }, failureValue: false);
+
+        /// <summary>The crop <see cref="SetFrameCrop"/> stores for <paramref name="crop"/>: insets
+        /// clamped, each axis held to <see cref="Project.MaxFrameCropSum"/>, null for none.</summary>
+        public static CropRect NormalizeFrameCrop(CropRect crop)
+        {
+            if (FrameCrop.IsEmpty(crop))
+                return null;
+
+            static double Inset(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, Project.MaxFrameCropSum) : 0;
+            static (double, double) Pair(double a, double b)
+            {
+                a = Inset(a);
+                b = Inset(b);
+                if (a + b > Project.MaxFrameCropSum)
+                {
+                    a *= Project.MaxFrameCropSum / (a + b);
+                    b = Project.MaxFrameCropSum - a;
+                }
+                return (a, b);
+            }
+
+            var (l, r) = Pair(crop.Left, crop.Right);
+            var (t, b) = Pair(crop.Top, crop.Bottom);
+            var next = new CropRect { Left = l, Top = t, Right = r, Bottom = b };
+            return FrameCrop.IsEmpty(next) ? null : next;
+        }
 
         /// <summary>Brings one canvas dimension into range and onto an even number (yuv420p), which
         /// is what <see cref="SetOutputSize"/> stores and what the resolution picker offers.</summary>
