@@ -754,7 +754,8 @@ namespace FlickSnap
             _hotkeys = new HotkeyManager(new NativeHotkeyHost(), SettingsRoot.Current.Hotkeys);
 
             // the screenshot hotkeys are this process's too, warm or not: StartCapture hands the
-            // press to the standby capturer when one is waiting, else spawns a one-shot capturer
+            // press to the standby capturer when one is waiting, else spawns a one-shot capturer.
+            // On Windows a waiting capturer holds them itself while armed (UpdateCapturerArming).
             _hotkeys.SetAction(HotkeyId.CaptureRegion, () => StartCapture(CaptureMode.Region));
             _hotkeys.SetAction(HotkeyId.CaptureFullscreen, () => StartCapture(CaptureMode.Screen));
             _hotkeys.SetAction(HotkeyId.CaptureActive, () => StartCapture(CaptureMode.Window));
@@ -776,6 +777,9 @@ namespace FlickSnap
 
             HotkeyManager.Current = _hotkeys;
             ApplyFeatureHotkeys();
+            DrawOnScreenSession.ActiveInstanceChanged += (s, e) => UpdateCapturerArming();
+            ScreenCapturePage.OneShotOpenChanged += (s, e) => UpdateCapturerArming();
+            UpdateCapturerArming();
             ConfigureCaptureStandby();
             QueueTrayRebuild();
 
@@ -785,6 +789,12 @@ namespace FlickSnap
                     Dispatcher.UIThread.Post(ConfigureCaptureStandby);
             };
         }
+
+        /// <summary>The standby capturer starts a screenshot on its own press only while no press
+        /// must run through this process first: not during Draw on Screen, and not while this
+        /// process runs a capture of its own (see <see cref="HotkeyManager.IsCapturerArmed"/>).</summary>
+        private void UpdateCapturerArming() =>
+            _hotkeys?.SetCapturerArmed(DrawOnScreenSession.ActiveInstance == null && !ScreenCapturePage.IsOneShotOpen);
 
         /// <summary>A hotkey for a feature the user switched off (Uploads, Recording, Shared
         /// Region or Draw on Screen Off) is

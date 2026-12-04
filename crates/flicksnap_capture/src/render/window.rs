@@ -200,19 +200,25 @@ impl WindowHandle {
         self.window.set_cursor(cursor);
     }
 
-    pub fn focus(&self) {
+    /// Takes the keyboard. False when Windows refused the foreground (always true elsewhere).
+    pub fn focus(&self) -> bool {
         #[cfg(not(windows))]
-        self.window.focus_window();
+        {
+            self.window.focus_window();
+            true
+        }
         // Windows: not winit's focus_window, whose foreground-lock hack taps a bare Alt into the
         // app that is still in front, leaving it in menu mode (its next key is eaten, and a
         // scrolling capture's wheel bursts with it). flicksnap_hotkeys' raise masks that Alt.
         #[cfg(windows)]
         {
-            if win32_hwnd(&self.window).is_some_and(flicksnap_hotkeys::take_foreground) {
+            let focused = win32_hwnd(&self.window).is_some_and(flicksnap_hotkeys::take_foreground);
+            if focused {
                 info!("overlay window took foreground focus");
             } else {
                 warn!("overlay window was denied foreground focus; keyboard input may go to the previous app until the overlay is clicked");
             }
+            focused
         }
     }
 

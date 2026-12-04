@@ -57,6 +57,11 @@ pub mod supervise;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod winstate;
 
+/// Windows: system hotkeys (`RegisterHotKey`) for a process that must take the foreground on a
+/// press, which the hook alone cannot earn it (the standby capturer's screenshot gestures).
+#[cfg(windows)]
+pub mod os_hotkeys;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(not(any(windows, target_os = "macos")))]

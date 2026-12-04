@@ -65,6 +65,7 @@ flags that differ (`CaptureArguments.Build`).
 | `--filename-pattern` | .NET date-format string | `yyyy-MM-dd HH-mm-ss` | Name the SAVE dialog opens with, rendered against the local clock at the moment SAVE is pressed and uniquified against `--save-dir` (`name`, `name (1)`, …). Mirrors the shell's "Filename pattern" setting, so a capture saved from the overlay is named exactly as one saved from the editor (`src/filename_pattern.rs`, matching `PathConstants.GetFreePatternFileName`). Month/day names render in English and the timezone specifiers (`z`, `K`) are passed through as literals — neither can appear in a pattern that names a file. A pattern that renders to nothing, or to something the OS cannot spell, falls back to `yyyyMMdd_HHmmss_fff`; an extension typed into it is stripped. |
 | `--save-dir` | path | none | Folder the SAVE dialog opens in and uniquifies the suggested name against. The shell passes `General.LastSavePath` when it exists. Omit = the dialog opens wherever the OS last left it and the name is not uniquified. |
 | `--magnifier-keys` | letters (`x`, `xz`) or `none` | `x` | The letters that toggle the magnifier, from the shell's Hotkeys page (Capture → Magnifier). Only a letter the overlay does not already answer to counts: the strips' accelerators and the D, M, F, A, T and Q keys (`RESERVED_OVERLAY_KEYS` in `src/settings.rs`, mirrored by hand in the shell's `CaptureOverlayKeys`); anything else is dropped, never refused, so a stray value costs only the key. The Tips panel shows the keys in effect. |
+| `--region-hotkey`, `--screen-hotkey`, `--window-hotkey` | gesture (`Control+PrintScreen`), repeatable | none | Standby only (Windows; accepted and ignored elsewhere): a gesture to hold as a system hotkey that starts a region, screen or window capture on a press, see §1.2. The flicksnap_hotkeys wire form; a gesture with no key or a bare modifier is refused, and one given for two captures starts the first. |
 | `--shell-pid` | pid | none | The shell's process id, so the overlay can hand its foreground rights back as the cycle ends (§2.5). Process-level: the shell knows its own id, and the capturer never outlives it, so the two cannot disagree. Omit in standalone runs. |
 
 ### 1.2 Session-directory file protocol
@@ -83,13 +84,65 @@ one ordinary capture cycle. The log goes to stderr and the session's
 starting a capture, and a quit mid-capture closes the overlay without writing
 the session and ends the same way.
 
-The capturer registers no hotkeys. The shell owns every global hotkey,
-screenshots included, through its own flicksnap_hotkeys hook (a low-level keyboard
-hook, so the key is suppressed before OS handlers such as Windows 11's
-"PrintScreen opens Snipping Tool" see it), and turns a screenshot press into
-the same `capture` request as a tray click. The hotkeys therefore stay
-registered whether or not a standby process is running, so no press falls
+The shell owns every global hotkey through its own flicksnap_hotkeys hook (a
+low-level keyboard hook, so the key is suppressed before OS handlers such as
+Windows 11's "PrintScreen opens Snipping Tool" see it), and turns a screenshot
+press into the same `capture` request as a tray click. The hotkeys therefore
+stay registered whether or not a standby process is running, so no press falls
 through to the OS while the standby starts, restarts or is switched off.
+
+One exception, on Windows: the standby capturer holds the screenshot gestures as
+system hotkeys (`RegisterHotKey`; `--region-hotkey`, `--screen-hotkey` and
+`--window-hotkey`, one per gesture) and starts the capture on a press itself. A
+hook never earns its process the right to take the foreground; Windows grants it
+only to the process a system hotkey is delivered to, and only until the next
+input (the key-up goes to the app in front). Without it the overlay cannot come
+up over an app holding the foreground in fullscreen, such as a video player,
+which sits in its own z-order band above every desktop window until it loses the
+foreground. So the press goes straight from the hotkey thread to the standby
+loop, with no round trip through the shell: the cycle grabs the screen first,
+while the app is still in front, and shows the overlay and takes the foreground
+while the key is still down, as a dedicated screenshot tool does. The shell
+learns of the capture from the usual `session` event.
+
+The shell lets the capturer hold the gestures only while no press must run
+through the shell first (`HotkeyManager.IsCapturerArmed`): not during Draw on
+Screen (the keyboard goes back to the drawing after the capture, and the
+eyedropper captures through the one-shot path) and not while the shell runs a
+one-shot capture of its own (video, share). It then sends the snapshot without
+the flags. The capturer answers every change of the gestures it is asked to
+hold, its first snapshot's included, with one `hotkeys {held}` naming those it
+holds, in order (on every platform; elsewhere none are). The shell leaves each
+held gesture out of its hook while armed (`HotkeyManager.SetHeldByCapturer`),
+and ignores what an earlier standby process reports once it has replaced it.
+Before showing a one-shot overlay, the shell waits until the snapshot without
+the gestures has been answered: a screenshot the capturer started on a press
+that came first has been announced (`session`) by then, and the one-shot
+capture gives way to it, so the two overlays never open together. Disarming puts the gestures back in
+the hook before the capturer lets them go, and arming leaves them there until
+the capturer reports them held: while both have a gesture, the hook swallows the
+press first, so no press falls between the two. A gesture Windows refuses
+(another app holds it) stays the hook's, and when the standby process ends its
+registrations go with it and the shell's hook takes every gesture back. Every
+other hotkey (recording, Draw on Screen) stays the shell's.
+
+An overlay refused the foreground while a fullscreen app holds it
+(`flicksnap_platform::foreground::fullscreen_app_in_front`: a fullscreen Store
+app or an exclusive-mode Direct3D game by the shell's
+`SHQueryUserNotificationState`, not its general "busy" state, under which a
+topmost window still shows) would sit behind that app, unseen and unable to
+take Esc, and surface only when the app closes. The cycle cancels instead. This
+covers a one-shot capture started over fullscreen video too (the recording
+hotkey), and the shell's Draw on Screen closes the same way.
+
+When a cycle ends with nothing for the shell to open (cancel, COPY, SAVE, OCR
+COPY), the overlay gives the keyboard back to the window that was in front when
+it took the foreground, before it hides (after the dialog, for SAVE). Left to
+itself, Windows would activate the window it picks next, and it passes over a
+fullscreen video for the window underneath. Every other ending hands the
+foreground rights to the shell, which opens its own window. An overlay shown
+again after a hide (a retry, a canceled dialog) takes the keyboard back.
+
 Standby is not the only capture path: the shell only runs it while its "keep
 capturer warm" setting is in effect, sends a request only when the standby has
 reported `ready` and no overlay is open or requested, and otherwise spawns a
@@ -116,10 +169,11 @@ therefore reserved for the quit path (`done{stopped}`) or a fatal `error`,
 after which the shell restarts the standby process (with
 backoff) or falls back as above.
 
-Stdin commands received while an overlay is active are stale and discarded
-before the next `ready` (a `capture` request is still answered with
-`error{rejected}` and a malformed line with `bad_command`, in arrival order).
-The shell sends settings only after `ready`. It refreshes the snapshot before
+A `capture` request received while an overlay is active is stale and answered
+with `error{rejected}` before the next `ready`, and a malformed line with
+`bad_command`, in arrival order. A settings snapshot received meanwhile is
+applied then: one sent just as the capturer started a screenshot on its own
+hotkey would otherwise be lost. The shell sends settings only after `ready`. It refreshes the snapshot before
 each capture request and sends it if it differs from the last one sent to this
 process.
 

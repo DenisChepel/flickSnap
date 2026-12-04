@@ -46,6 +46,16 @@ namespace FlickSnap.Interop.Tests
         }
 
         [Fact]
+        public void A_fullscreen_app_is_in_front_only_on_windows()
+        {
+            InteropTestGate.Require();
+            bool inFront = Foreground.IsFullscreenAppInFront();
+            if (!OperatingSystem.IsWindows())
+                Assert.False(inFront);
+            // on Windows either answer is right: it depends on the desktop the test runs on
+        }
+
+        [Fact]
         public void The_kill_on_close_job_refuses_a_zero_handle_and_is_windows_only()
         {
             InteropTestGate.Require();

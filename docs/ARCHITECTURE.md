@@ -74,9 +74,11 @@ flicksnap_obs_sys          -> libobs built from the crates/obs-studio submodule 
 
 - **Screenshot.**
   1. A hotkey (via `flicksnap_interop` → `flicksnap_hotkeys`) or the tray asks
-     `ScreenCaptureService`.
+     `ScreenCaptureService`. On Windows the standby process holds the screenshot hotkeys
+     itself and starts the capture on the press, so the overlay can take the foreground over
+     a fullscreen app (`crates/flicksnap_capture/CAPTURE_PROTOCOL.md` §1.2).
   2. The standby `flicksnap_capture` receives a `Settings` command with CLI-style args and a
-     capture request.
+     capture request (or its own hotkey press).
   3. It creates a session directory under the session root, freezes the screen and draws the
      overlay.
   4. It writes its outputs and an action marker (`action.txt`) into the session dir.

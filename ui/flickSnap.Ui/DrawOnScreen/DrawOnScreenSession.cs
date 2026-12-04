@@ -51,8 +51,24 @@ namespace FlickSnap.UI.DrawOnScreen
         // by deactivating one before activating the other: a loss is only believed once this has passed
         private static readonly TimeSpan FocusSettle = TimeSpan.FromMilliseconds(150);
 
+        private static DrawOnScreenSession _activeInstance;
+
         /// <summary>The live session, or null. UI thread only.</summary>
-        public static DrawOnScreenSession ActiveInstance { get; private set; }
+        public static DrawOnScreenSession ActiveInstance
+        {
+            get => _activeInstance;
+            private set
+            {
+                if (ReferenceEquals(_activeInstance, value))
+                    return;
+                _activeInstance = value;
+                ActiveInstanceChanged?.Invoke(null, EventArgs.Empty);
+            }
+        }
+
+        /// <summary>Raised on the UI thread after <see cref="ActiveInstance"/> changes: a session
+        /// opened or closed.</summary>
+        public static event EventHandler ActiveInstanceChanged;
 
         private static SavedDrawing _savedDrawing;
 
@@ -275,6 +291,16 @@ namespace FlickSnap.UI.DrawOnScreen
                 }
                 RecomputeCanClear();
                 OnChanged();
+
+                // Refused the keyboard while a fullscreen app holds the foreground: the windows are
+                // behind that app (a fullscreen Store app is above every desktop window, topmost
+                // ones included), where they can be neither seen nor dismissed, and would surface
+                // only when the app closes. Close again rather than leave a session nobody can see.
+                if (!HasKeyboard && FlickSnap.Interop.Foreground.IsFullscreenAppInFront())
+                {
+                    Debug.WriteLine("Draw on Screen: a fullscreen app holds the foreground and hides the session; closing it");
+                    Close();
+                }
             }
             catch
             {

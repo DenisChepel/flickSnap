@@ -284,19 +284,100 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         [Fact]
-        public void The_standby_command_line_carries_no_hotkeys()
+        public void The_standby_command_line_carries_each_screenshot_gesture_with_its_capture_only_when_armed()
         {
-            // the shell's hook owns the screenshot gestures, warm or not: a press reaches the
-            // standby capturer as a `capture` request, like a tray click
+            // the standby capturer holds them as system hotkeys (Windows) and starts the capture on
+            // a press itself, so the overlay can take the foreground over a fullscreen app; every
+            // other hotkey stays the shell's
             var root = new SettingsRoot { Hotkeys = new SettingsHotkey(OSPlatform.Windows) };
             root.General.UseSystemAccentColor = false;
             root.Hotkeys.CaptureRegionShortcut = GestureList.Of(PrintScreen, CtrlShift1);
+            root.Hotkeys.CaptureFullscreenShortcut = GestureList.Of(CtrlShift1, CtrlShift2);
+            root.Hotkeys.CaptureActiveShortcut = GestureList.Empty;
+            root.Hotkeys.StartStopRecordingShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Shift));
+            root.Hotkeys.DrawOnScreenShortcut = GestureList.Of(CtrlShift3);
 
-            var args = CaptureArguments.BuildStandby(@"C:\sessions", root).ToList();
+            List<(string Flag, string Gesture)> Held(bool armed)
+            {
+                var args = CaptureArguments.BuildStandby(@"C:\sessions", root, captureHotkeys: armed).ToList();
+                Assert.Equal(new[] { "--standby", "--session-root", @"C:\sessions" }, args.Take(3));
+                return args.Select((a, i) => (a, i)).Where(p => p.a.EndsWith("-hotkey", StringComparison.Ordinal))
+                    .Select(p => (p.a, args[p.i + 1])).ToList();
+            }
 
-            Assert.Equal(new[] { "--standby", "--session-root", @"C:\sessions" }, args.Take(3));
-            Assert.DoesNotContain(args, a => a.StartsWith("--hk-", StringComparison.Ordinal));
-            Assert.DoesNotContain("PrintScreen", args);
+            Assert.Empty(Held(armed: false));
+            if (OperatingSystem.IsWindows())
+                Assert.Equal(new[]
+                {
+                    ("--region-hotkey", "PrintScreen"),
+                    ("--region-hotkey", "Control+Shift+D1"),
+                    ("--screen-hotkey", "Control+Shift+D2"),
+                }, Held(armed: true));
+            else
+                Assert.Empty(Held(armed: true));
+
+            // what the shell compares to know when the capturer has a change of them to answer
+            Assert.Equal("", CaptureArguments.CaptureHotkeysOf(CaptureArguments.BuildStandby(@"C:\sessions", root, captureHotkeys: false)));
+            if (OperatingSystem.IsWindows())
+                Assert.Equal("--region-hotkey PrintScreen --region-hotkey Control+Shift+D1 --screen-hotkey Control+Shift+D2",
+                    CaptureArguments.CaptureHotkeysOf(CaptureArguments.BuildStandby(@"C:\sessions", root, captureHotkeys: true)));
+        }
+
+        [Fact]
+        public void A_screenshot_gesture_the_capturer_could_not_hold_stays_off_the_standby_command_line()
+        {
+            // the capturer refuses its whole command line for one gesture it cannot register, which
+            // would cost every gesture the standby path: such a gesture stays the shell's alone
+            var root = new SettingsRoot { Hotkeys = new SettingsHotkey(OSPlatform.Windows) };
+            root.General.UseSystemAccentColor = false;
+            root.Hotkeys.CaptureRegionShortcut = GestureList.Of(
+                new HotkeyGesture(HotkeyKey.LineFeed),                       // a key Windows never reports
+                new HotkeyGesture(HotkeyKey.LeftShift, HotkeyModifiers.Control), // a modifier on its own
+                new HotkeyGesture(HotkeyKey.Tab, HotkeyModifiers.Alt),       // reserved
+                PrintScreen);
+            root.Hotkeys.CaptureFullscreenShortcut = GestureList.Empty;
+            root.Hotkeys.CaptureActiveShortcut = GestureList.Empty;
+
+            var held = CaptureArguments.CaptureHotkeysOf(CaptureArguments.BuildStandby(@"C:\sessions", root, captureHotkeys: true));
+            Assert.Equal(OperatingSystem.IsWindows() ? "--region-hotkey PrintScreen" : "", held);
+        }
+
+        [Fact]
+        public void A_screenshot_gesture_the_capturer_holds_leaves_the_hook_only_while_it_is_armed()
+        {
+            var host = new FakeHost();
+            var settings = new SettingsHotkey(OSPlatform.Windows);
+            using var manager = new HotkeyManager(host, settings);
+            manager.SetAction(HotkeyId.CaptureRegion, () => { });
+            manager.SetAction(HotkeyId.DrawOnScreen, () => { });
+            var region = manager.GetEntry(HotkeyId.CaptureRegion);
+            region.ReplaceGesture(0, CtrlShift1);
+            manager.GetEntry(HotkeyId.DrawOnScreen).AddGesture(CtrlShift2);
+            var armedChanges = 0;
+            manager.CapturerArmedChanged += (s, e) => armedChanges++;
+            Assert.True(manager.IsCapturerArmed);
+
+            // held: out of the hook, still shown as registered; a draw gesture is never the capturer's
+            manager.SetHeldByCapturer(new[] { CtrlShift1, CtrlShift2 });
+            Assert.DoesNotContain(host.Live, r => Equals(r.Gesture, CtrlShift1));
+            Assert.Single(host.Live, r => Equals(r.Gesture, CtrlShift2));
+            Assert.True(Assert.Single(region.Shortcuts).IsRegistered);
+
+            // disarmed: the hook takes it back at once, before the capturer lets it go
+            manager.SetCapturerArmed(false);
+            Assert.False(manager.IsCapturerArmed);
+            Assert.Single(host.Live, r => Equals(r.Gesture, CtrlShift1));
+            manager.SetCapturerArmed(false);
+            Assert.Equal(1, armedChanges);
+
+            // armed again: out of the hook while the capturer still reports it held
+            manager.SetCapturerArmed(true);
+            Assert.DoesNotContain(host.Live, r => Equals(r.Gesture, CtrlShift1));
+            Assert.Equal(2, armedChanges);
+
+            // the capturer gone: the hook takes the gesture back
+            manager.SetHeldByCapturer(null);
+            Assert.Single(host.Live, r => Equals(r.Gesture, CtrlShift1));
         }
 
         [Fact]

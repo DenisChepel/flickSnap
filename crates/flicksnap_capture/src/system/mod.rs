@@ -291,6 +291,15 @@ pub struct SystemInterop;
 /// reads both processes' codes through one table.
 pub use flicksnap_ipc::exit::{CAPTURE_FAILED as EXIT_CAPTURE_FAILED, NO_SCREEN_PERMISSION as EXIT_NO_SCREEN_PERMISSION};
 
+/// A window that had the foreground before the overlay took it
+/// ([`SystemInterop::foreground_window`]). Never made off Windows.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct ForegroundWindow {
+    #[cfg(windows)]
+    hwnd: isize,
+}
+
 #[cfg(windows)]
 impl SystemInterop {
     /// Windows has no screen-capture permission to ask for.
@@ -321,6 +330,21 @@ impl SystemInterop {
     /// Called while the overlay is still foreground, like its sibling.
     pub fn allow_any_foreground() {
         win_foreground::allow_any_foreground()
+    }
+
+    /// The window in front right now, if another process's: taken before
+    /// the overlay takes the foreground, to give the keyboard back to when
+    /// the cycle ends with nothing for the shell to open.
+    pub fn foreground_window() -> Option<ForegroundWindow> {
+        win_foreground::foreground_window().map(|hwnd| ForegroundWindow {
+            hwnd,
+        })
+    }
+
+    /// Give the foreground back to `window` — see
+    /// [`win_foreground::give_back`]. Whether Windows let it.
+    pub fn return_foreground(window: ForegroundWindow) -> bool {
+        win_foreground::give_back(window.hwnd)
     }
 
     /// Open `url` in the user's default browser. `false` means the shell
@@ -450,6 +474,17 @@ impl SystemInterop {
     /// no-op rather than cfg'ing the call site, matching
     /// [`Self::hand_foreground_to_shell`].
     pub fn allow_any_foreground() {}
+
+    /// None: giving the keyboard back by name is a Windows remedy, and there
+    /// is no foreground lock here.
+    pub fn foreground_window() -> Option<ForegroundWindow> {
+        None
+    }
+
+    /// See [`Self::foreground_window`]. Never called: there is no window to give back to.
+    pub fn return_foreground(_window: ForegroundWindow) -> bool {
+        false
+    }
 
     /// Open `url` in the user's default browser. `false` means nothing was
     /// launched.

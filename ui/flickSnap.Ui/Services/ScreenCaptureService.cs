@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,6 +43,19 @@ namespace FlickSnap.UI
         /// <summary>Whether a capture overlay is opening or accepting input. UI thread only.</summary>
         internal static bool IsCaptureOverlayOpen => _shellOwnsOverlay || CaptureStandbySupervisor.IsOverlayOpen;
 
+        /// <summary>Whether this process runs a capture of its own (the one-shot capturer: video,
+        /// share, the eyedropper's), from its start until the result is handled. UI thread only.</summary>
+        internal static bool IsOneShotOpen { get; private set; }
+
+        /// <summary>Raised on the UI thread after <see cref="IsOneShotOpen"/> changes.</summary>
+        internal static event EventHandler OneShotOpenChanged;
+
+        private static void SetOneShotOpen(bool open)
+        {
+            IsOneShotOpen = open;
+            OneShotOpenChanged?.Invoke(null, EventArgs.Empty);
+        }
+
         public async void Open(CaptureMode mode, RegionIntent intent = RegionIntent.Capture)
         {
             if (!Dispatcher.UIThread.CheckAccess())
@@ -77,11 +91,18 @@ namespace FlickSnap.UI
                     returnFocus = DrawOnScreen.DrawOnScreenSession.GetCaptureFocusReturn();
                     // Standby handles screenshots. The one-shot path owns the
                     // eyedropper's capture affinity and the video/share intents.
-                    if (eyedropper == null && CaptureStandbySupervisor.TryCapture(mode, returnFocus))
+                    if (eyedropper == null && await CaptureStandbySupervisor.TryCaptureAsync(mode, returnFocus))
                         return;
                 }
 
                 oneShot = true;
+                SetOneShotOpen(true);
+                // That disarms the standby capturer, which may have started a screenshot on a
+                // gesture of its own before letting the gestures go. Once it has let them go, any
+                // such screenshot has been announced: leave the screen to it. One that never said
+                // it let them go is killed first; if even that cannot be confirmed, start nothing.
+                if (!await CaptureStandbySupervisor.WhenHotkeysReleasedAsync() || CaptureStandbySupervisor.IsOverlayOpen)
+                    return;
                 IdleMonitor.NotifyCaptureActivity();
                 var binary = FlickSnap.Ipc.HelperLocator.Find(HelperNames.Capture);
                 if (binary == null)
@@ -206,6 +227,7 @@ namespace FlickSnap.UI
 
                 if (oneShot)
                 {
+                    SetOneShotOpen(false);
                     // The quiet period starts after the overlay disappears.
                     IdleMonitor.NotifyCaptureActivity();
                     Closed?.Invoke(this, EventArgs.Empty);
@@ -501,7 +523,26 @@ namespace FlickSnap.UI
             return args;
         }
 
-        public static IReadOnlyList<string> BuildStandby(string sessionRoot, SettingsRoot root, string lastSavePath = null)
+        /// <summary>The standby flags that carry a screenshot gesture, region, screen and window.</summary>
+        public static readonly IReadOnlyList<string> CaptureHotkeyFlags = new[] { "--region-hotkey", "--screen-hotkey", "--window-hotkey" };
+
+        /// <summary>The screenshot gestures of a standby command line, flag and value, in order.</summary>
+        public static string CaptureHotkeysOf(IReadOnlyList<string> args)
+        {
+            var hotkeys = new List<string>();
+            for (int i = 0; i + 1 < args.Count; i++)
+            {
+                if (CaptureHotkeyFlags.Contains(args[i]))
+                    hotkeys.Add(args[i] + " " + args[++i]);
+            }
+            return String.Join(" ", hotkeys);
+        }
+
+        /// <summary>The standby command line. <paramref name="captureHotkeys"/>: on Windows, the
+        /// screenshot gestures go with it, for the capturer to hold as system hotkeys and start a
+        /// capture on a press by itself (<see cref="HotkeyManager.IsCapturerArmed"/>).</summary>
+        public static IReadOnlyList<string> BuildStandby(string sessionRoot, SettingsRoot root, string lastSavePath = null,
+            bool captureHotkeys = false)
         {
             // RegionIntent.Capture, always: a standby capturer serves ordinary screenshots and
             // nothing else — the video/share intents keep their own one-shot lifetime precisely
@@ -513,6 +554,39 @@ namespace FlickSnap.UI
                 throw new InvalidOperationException("CaptureArguments.Build no longer starts with --session-dir");
             args.RemoveRange(0, 2);
             args.InsertRange(0, new[] { "--standby", "--session-root", sessionRoot });
+
+            // Windows: the screenshot gestures, each with the capture it starts. Windows lets only the
+            // process a hotkey was delivered to take the foreground, and only until the key is
+            // released, so the process that shows the overlay holds them and starts the capture on
+            // the press itself: that is what brings the overlay up over a fullscreen app
+            // (CAPTURE_PROTOCOL.md §1.2). The capturer reports what it holds; the shell's hook keeps
+            // the rest (HotkeyManager.SetHeldByCapturer). A gesture bound to two captures starts the
+            // first, as the hook does.
+            if (captureHotkeys && OperatingSystem.IsWindows() && root.Hotkeys != null)
+            {
+                var held = new HashSet<HotkeyGesture>();
+                foreach (var (flag, list) in new[]
+                {
+                    (CaptureHotkeyFlags[0], root.Hotkeys.CaptureRegionShortcut),
+                    (CaptureHotkeyFlags[1], root.Hotkeys.CaptureFullscreenShortcut),
+                    (CaptureHotkeyFlags[2], root.Hotkeys.CaptureActiveShortcut),
+                })
+                {
+                    foreach (var gesture in list ?? GestureList.Empty)
+                    {
+                        // the full registration check (no key, a modifier alone, a key Windows never
+                        // reports, a reserved gesture): the capturer refuses its whole command line
+                        // for one it cannot hold, and every gesture would lose the standby path
+                        if (FlickSnap.Interop.NativeGestures.Check((int)gesture.Key, (int)gesture.Modifiers,
+                                FlickSnap.Interop.GestureOs.Windows) != FlickSnap.Interop.GestureRefusal.None
+                            || !held.Add(gesture))
+                            continue;
+                        args.Add(flag);
+                        args.Add(gesture.ToSerializedString());
+                    }
+                }
+            }
+
             return args;
         }
     }

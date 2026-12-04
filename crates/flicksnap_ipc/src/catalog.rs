@@ -734,6 +734,8 @@ ipc_catalog! {
             sample r#"{"type":"session","dir":"/tmp/flicksnap/session-1"}"#;
         event CaptureFinished { dir: String }
             sample r#"{"type":"capture_finished","dir":"/tmp/flicksnap/session-1"}"#;
+        event Hotkeys { held: Vec<String> }
+            sample r#"{"type":"hotkeys","held":["PageUp","Control+PrintScreen"]}"#;
         terminal Done { result: CaptureResult, dir: Option<String> }
             sample r#"{"type":"done","result":"finished","dir":"/tmp/flicksnap/session-1"}"#;
     }

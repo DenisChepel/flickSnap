@@ -928,6 +928,20 @@ namespace FlickSnap.Interop
         internal static extern int flicksnap_process_allow_foreground_windows(uint process_id);
 
         /// <summary>
+        ///  Windows: whether an app that sits above every desktop window holds the foreground
+        ///  (`out_in_front`, 1 or 0): a fullscreen Store app or a Direct3D game in exclusive mode, by the
+        ///  shell's `SHQueryUserNotificationState` (`flicksnap_platform::foreground::fullscreen_app_in_front`). A
+        ///  window of ours refused the foreground while this is 1 is behind that app, not merely unfocused.
+        ///
+        ///  Status: `FLICKSNAP_OK`; `FLICKSNAP_E_INVALID_ARG` for a null `out_in_front`;
+        ///  `FLICKSNAP_E_UNSUPPORTED` off Windows (no app can hold the screen that way there).
+        ///
+        ///  Thread: any thread.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "flicksnap_process_fullscreen_app_in_front_windows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int flicksnap_process_fullscreen_app_in_front_windows(byte* out_in_front);
+
+        /// <summary>
         ///  Makes the FFmpeg libraries in the UTF-8 directory `path` loadable by absolute path, one call on
         ///  every OS:
         ///  - Windows: `SetDllDirectoryW(path)`, so avcodec's own imports (libx264, zlib, srt) resolve

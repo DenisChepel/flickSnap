@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +17,7 @@ namespace FlickSnap.UI
     /// <summary>
     /// Runs the capturer in its lightweight request-waiting standby mode over the <c>capture</c>
     /// catalog (HELPER_PROTOCOL.md §4.5). The screenshot hotkeys stay with the shell: a press,
-    /// like a tray click, reaches the standby through <see cref="TryCapture"/>.
+    /// like a tray click, reaches the standby through <see cref="TryCaptureAsync"/>.
     /// Exists only while warm capture is in effect: created and disposed by
     /// <c>App.ConfigureCaptureStandby</c>, which owns the choice between this and the classic
     /// one-shot path. When standby cannot work — missing permission or binary,
@@ -58,12 +60,38 @@ namespace FlickSnap.UI
         private readonly CancellationTokenSource _stop = new();
         private readonly object _stdinGate = new();
         private Action _onFallback;
+        // the shell's hotkeys, which decide whether this capturer may hold the screenshot gestures
+        private readonly HotkeyManager _hotkeys;
         private Action _returnFocus;
         private HelperClient<CaptureEvent, CaptureCommand> _client;
+        // Completes once _client's process is gone and this supervisor has reset its state
+        // (_client null, Waiting): what a capture request that may have reached it waits for.
+        // Published with _client, under _stdinGate.
+        private Task _clientEnded = Task.CompletedTask;
         private string _lastSettings;
         private int _state;
         private long _overlayOpenedAtTicks;
         private int _watchdogKilled;
+        // Whether the capturer may still start a screenshot on a gesture of its own: the gestures
+        // of the last snapshot sent ("" for none), and how many changes of them it has yet to answer
+        // with `hotkeys` (one per change, in order). Under their own lock, which the stdout reader
+        // takes too: _stdinGate can be held by a write blocked on a full pipe.
+        private readonly object _hotkeysGate = new();
+        private string _sentHotkeys = "";
+        private int _hotkeyAnswersDue;
+        private TaskCompletionSource _hotkeysReleased;
+
+        /// <summary>How long a one-shot capture waits for the capturer to let the screenshot
+        /// gestures go. It answers within milliseconds; this only bounds a lost answer.</summary>
+        private static readonly TimeSpan HotkeyReleaseTimeout = TimeSpan.FromSeconds(1);
+
+        /// <summary>How long a one-shot capture waits, after killing a standby capturer that did not
+        /// answer, for its exit to be seen. Only a process that cannot be killed takes longer.</summary>
+        private static readonly TimeSpan UnansweredKillTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>How long a shell-initiated capture waits for its command to be written. A
+        /// capturer that reads its stdin takes microseconds; this only bounds one that stopped.</summary>
+        private static readonly TimeSpan CaptureSendTimeout = TimeSpan.FromSeconds(1);
 
         public CaptureStandbySupervisor(Action onFallback)
         {
@@ -77,9 +105,14 @@ namespace FlickSnap.UI
             SettingsRoot.Current.Recording.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.Uploads.PropertyChanged += OnSettingsChanged;
             SettingsRoot.Current.ShareRegion.PropertyChanged += OnSettingsChanged;
-            // the magnifier's key (--magnifier-keys); the global hotkeys beside it change no argument
-            // and are deduped away the same way
+            // the magnifier's key (--magnifier-keys) and, on Windows, the screenshot gestures the
+            // capturer holds (--region-hotkey and its siblings); the other global hotkeys change no
+            // argument and are deduped away the same way
             SettingsRoot.Current.Hotkeys.PropertyChanged += OnSettingsChanged;
+            // whether it may hold them at all
+            _hotkeys = HotkeyManager.Current;
+            if (_hotkeys != null)
+                _hotkeys.CapturerArmedChanged += OnCapturerArmedChanged;
             _ = Task.Run(RunAsync);
         }
 
@@ -89,14 +122,71 @@ namespace FlickSnap.UI
         /// (no supervisor, faulted, or between a capture and the next <c>ready</c>), so the
         /// caller must run the classic one-shot capture instead. Nothing is ever queued: a request that cannot be
         /// satisfied promptly is either dropped as a duplicate or taken over by the fallback.
+        /// <para>The write runs off the caller's (UI) thread: it takes _stdinGate, which a write
+        /// blocked on a full pipe can hold. One that does not finish in time must not land later and
+        /// open the standby overlay over the one-shot one. If it has not got the lock yet, it is
+        /// marked expired and skips itself once it does (<see cref="CaptureRequest"/>): false at once.
+        /// If it has, the command may have gone out, so the capturer it went to is killed and this
+        /// waits until that very process has exited and the supervisor has reset its state: false
+        /// then, for the one-shot path; true, dropping the request, when that cannot be confirmed.
+        /// Either way the capturer is killed, and the supervise loop restarts it. The foreground
+        /// grant is the process's right, not the thread's, so it still reaches the overlay from
+        /// there.</para>
         /// </summary>
-        public static bool TryCapture(CaptureMode mode, Action returnFocus)
+        public static async Task<bool> TryCaptureAsync(CaptureMode mode, Action returnFocus)
         {
-            var current = Volatile.Read(ref _current);
-            return current != null && current.TrySendCapture(mode, returnFocus);
+            if (Volatile.Read(ref _current) is not { } current)
+                return false;
+            var request = new CaptureRequest();
+            var send = Task.Run(() => current.TrySendCapture(mode, returnFocus, request));
+            if (await Task.WhenAny(send, Task.Delay(CaptureSendTimeout)) == send)
+                return await send;
+
+            Debug.WriteLine("Standby capturer did not take a capture request in time");
+            try
+            {
+                SentryConfig.CaptureHandled(new TimeoutException("Standby capturer did not take a capture request in time"),
+                    "capture.standby-capture-unsent");
+            }
+            catch { }
+
+            if (Interlocked.CompareExchange(ref request.Phase, CaptureRequest.Expired, CaptureRequest.Pending)
+                == CaptureRequest.Pending)
+            {
+                // still waiting for _stdinGate, whose holder is stuck on a full pipe: the request
+                // now skips itself once it gets in, so nothing of it can land. The capturer that
+                // stopped reading is killed (the supervise loop restarts it); one-shot need not wait.
+                current.KillClientOffThread();
+                return false;
+            }
+
+            // in the lock: it may be writing, or have written, to request.Target
+            if (send.IsCompleted)
+                return await send;
+            if (request.Target is not { } target)
+                return await send; // no capturer to write to: it returns false at once
+            KillOffThread(target);
+            if (await Task.WhenAny(request.TargetEnded, Task.Delay(UnansweredKillTimeout)) == request.TargetEnded)
+                return false; // that process is gone, and the supervisor reset its state
+            Debug.WriteLine("Standby capturer did not exit after being killed; dropping the capture request");
+            return true;
         }
 
-        private bool TrySendCapture(CaptureMode mode, Action returnFocus)
+        /// <summary>One shell-initiated capture request: whoever moves <see cref="Phase"/> off
+        /// <see cref="Pending"/> first decides it. The sender, under _stdinGate, before it writes
+        /// anything (<see cref="Sending"/>); <see cref="TryCaptureAsync"/>'s timeout otherwise
+        /// (<see cref="Expired"/>), and then the request is never written.</summary>
+        private sealed class CaptureRequest
+        {
+            public const int Pending = 0, Sending = 1, Expired = 2;
+            public int Phase;
+            /// <summary>The capturer it is written to, and when that one has ended; set before
+            /// <see cref="Phase"/> becomes <see cref="Sending"/>.</summary>
+            public HelperClient<CaptureEvent, CaptureCommand> Target;
+            public Task TargetEnded = Task.CompletedTask;
+        }
+
+        private bool TrySendCapture(CaptureMode mode, Action returnFocus, CaptureRequest request)
         {
             var command = new CaptureCommand.Capture(mode switch
             {
@@ -106,6 +196,12 @@ namespace FlickSnap.UI
             });
             lock (_stdinGate)
             {
+                // published before the claim, which fences them for the timeout's reader
+                request.Target = _client;
+                request.TargetEnded = _clientEnded;
+                if (Interlocked.CompareExchange(ref request.Phase, CaptureRequest.Sending, CaptureRequest.Pending)
+                    != CaptureRequest.Pending)
+                    return false; // expired while it waited for the lock: the caller moved on
                 if (OverlayInProgress)
                     return true;
                 if (State != CaptureState.Ready || !SendSettingsLocked())
@@ -121,7 +217,112 @@ namespace FlickSnap.UI
             return false;
         }
 
-        private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e) => SendSettings();
+        /// <summary>
+        /// Completes once the standby capturer can no longer start a screenshot on a gesture of
+        /// its own: the snapshot without the gestures was sent and answered, or no capturer runs.
+        /// The one-shot capturer waits for this after disarming it (<see cref="HotkeyManager.IsCapturerArmed"/>),
+        /// then checks <see cref="IsOverlayOpen"/>: the capturer answers in order, so a screenshot it
+        /// started before letting go has been announced by then, and has the screen.
+        /// <para>A capturer that does not answer in time may still have a press of its own whose
+        /// <c>session</c> is yet to come, so it is not taken at its word: unless its overlay is
+        /// already announced, it is killed (the supervise loop restarts it, disarmed) and this
+        /// completes once its exit has been seen. False when even that could not be confirmed: the
+        /// caller must then not start a capture of its own, or two overlays could open.</para>
+        /// </summary>
+        public static async Task<bool> WhenHotkeysReleasedAsync()
+        {
+            if (Volatile.Read(ref _current) is not { } current)
+                return true;
+            if (await current.WhenHotkeysReleasedAsync(HotkeyReleaseTimeout))
+                return true;
+            // a screenshot it started is announced: the caller leaves the screen to it
+            if (current.OverlayInProgress)
+                return true;
+
+            Debug.WriteLine("Standby capturer did not answer letting the screenshot gestures go; killing it");
+            try
+            {
+                SentryConfig.CaptureHandled(
+                    new TimeoutException("Standby capturer did not answer letting the screenshot gestures go; killed"),
+                    "capture.standby-hotkeys-unanswered");
+            }
+            catch { }
+            current.KillClientOffThread();
+            if (await current.WhenHotkeysReleasedAsync(UnansweredKillTimeout))
+                return true;
+            Debug.WriteLine("Standby capturer did not exit after being killed; skipping the one-shot capture");
+            return false;
+        }
+
+        /// <summary>Kills the running capturer off the caller's thread: <see cref="HelperClient{TEvent,TCommand}.Kill"/>
+        /// closes stdin under the lock a write blocked on a full pipe holds, and a process that does
+        /// not die leaves that write blocked. The supervise loop sees the exit and cleans up.</summary>
+        private void KillClientOffThread() => KillOffThread(Volatile.Read(ref _client));
+
+        private static void KillOffThread(HelperClient<CaptureEvent, CaptureCommand> client)
+        {
+            if (client == null)
+                return;
+            _ = Task.Run(() =>
+            {
+                try { client.Kill(); }
+                catch { }
+            });
+        }
+
+        private async Task<bool> WhenHotkeysReleasedAsync(TimeSpan timeout)
+        {
+            var released = WhenHotkeysReleased();
+            return await Task.WhenAny(released, Task.Delay(timeout)) == released;
+        }
+
+        private Task WhenHotkeysReleased()
+        {
+            lock (_hotkeysGate)
+            {
+                if (HotkeysReleasedLocked)
+                    return Task.CompletedTask;
+                _hotkeysReleased ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _hotkeysReleased.Task;
+            }
+        }
+
+        private bool HotkeysReleasedLocked =>
+            Volatile.Read(ref _client) == null || (_sentHotkeys.Length == 0 && _hotkeyAnswersDue == 0);
+
+        private void SignalHotkeysReleased()
+        {
+            lock (_hotkeysGate)
+            {
+                if (_hotkeysReleased != null && HotkeysReleasedLocked)
+                {
+                    _hotkeysReleased.TrySetResult();
+                    _hotkeysReleased = null;
+                }
+            }
+        }
+
+        /// <summary>Posts the gestures the capturer reports held to the shell's hook, unless this
+        /// supervisor was disposed by the time it runs: a newer one may already have reported
+        /// its own process's, and <see cref="Dispose"/> cleared this one's.</summary>
+        private void PostHeldByCapturer(IReadOnlyList<HotkeyGesture> held) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_stop.IsCancellationRequested)
+                _hotkeys?.SetHeldByCapturer(held);
+        });
+
+        // Both raised on the UI thread: off it, so a write blocked on a full stdin pipe (or one
+        // holding _stdinGate) cannot stall the UI. Runs may finish in any order: each rebuilds the
+        // arguments from the current settings under the lock, so the last one sends the latest.
+        private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e) => _ = Task.Run(SendSettings);
+
+        private void OnCapturerArmedChanged(object sender, EventArgs e) => _ = Task.Run(SendSettings);
+
+        /// <summary>The standby command line for the current settings, with the screenshot gestures
+        /// while the shell lets the capturer hold them (<see cref="HotkeyManager.IsCapturerArmed"/>).</summary>
+        private IReadOnlyList<string> BuildArguments() =>
+            CaptureArguments.BuildStandby(PathConstants.SessionData, SettingsRoot.Current,
+                SettingsRoot.Current.General.LastSavePath, captureHotkeys: _hotkeys?.IsCapturerArmed == true);
 
         /// <summary>Backstop wrapper: nothing may escape the supervise loop silently — an
         /// unread stdout pipe would hang the child and lose captures with no one watching.</summary>
@@ -148,6 +349,7 @@ namespace FlickSnap.UI
             {
                 string sessionDir = null;
                 HelperClient<CaptureEvent, CaptureCommand> client = null;
+                var clientEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var processExited = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 try
                 {
@@ -173,14 +375,20 @@ namespace FlickSnap.UI
                     // Not a tree kill: on Windows the browser an OCR search opens is this process's
                     // child when no browser was already running, and quitting FlickSnap, turning warm
                     // capture off or the hang watchdog must not close the user's browser (§7.4).
+                    var arguments = BuildArguments();
                     client = await HelperClient<CaptureEvent, CaptureCommand>.StartAsync(HelperSpecs.Capture, binary,
-                        CaptureArguments.BuildStandby(PathConstants.SessionData, SettingsRoot.Current,
-                            SettingsRoot.Current.General.LastSavePath),
-                        new HelperStartOptions { KillEntireTree = false });
+                        arguments, new HelperStartOptions { KillEntireTree = false });
                     var startedUtc = DateTime.UtcNow;
                     lock (_stdinGate)
                     {
+                        lock (_hotkeysGate)
+                        {
+                            // it answers its first snapshot too (read only after this)
+                            _sentHotkeys = CaptureArguments.CaptureHotkeysOf(arguments);
+                            _hotkeyAnswersDue = 1;
+                        }
                         _client = client;
+                        _clientEnded = clientEnded.Task;
                         _lastSettings = null;
                     }
                     // Dekker pair with Dispose (Cancel then Kill-via-_client): a Dispose that ran
@@ -219,6 +427,19 @@ namespace FlickSnap.UI
                                 IdleMonitor.NotifyCaptureActivity();
                                 var dir = finished.Dir;
                                 Dispatcher.UIThread.Post(async () => await ScreenCapturePage.ProcessStandbySessionAsync(dir, returnFocus));
+                                break;
+
+                            case CaptureEvent.Hotkeys hotkeys:
+                                // the screenshot gestures it now holds as system hotkeys; a press
+                                // of one starts a capture there, reported as `session`
+                                var held = hotkeys.Held.Select(HotkeyGesture.Parse).Where(g => g != null).ToList();
+                                PostHeldByCapturer(held);
+                                lock (_hotkeysGate)
+                                {
+                                    if (_hotkeyAnswersDue > 0)
+                                        _hotkeyAnswersDue--;
+                                }
+                                SignalHotkeysReleased();
                                 break;
 
                             case CaptureEvent.Error { Fatal: false } error:
@@ -280,8 +501,22 @@ namespace FlickSnap.UI
                         Volatile.Write(ref _state, (int)CaptureState.Waiting);
                         Interlocked.Exchange(ref _returnFocus, null);
                     }
-                    if (client != null)
-                        await client.DisposeAsync();
+                    SignalHotkeysReleased();
+                    // its system hotkeys went with it: the shell's hook takes the gestures back
+                    PostHeldByCapturer(null);
+                    try
+                    {
+                        if (client != null)
+                            await client.DisposeAsync();
+                    }
+                    finally
+                    {
+                        // its process is gone (Completion resolves only after the exit; a kill that
+                        // did not take leaves it pending, and the waiter times out) and the state
+                        // above is reset: a capture request that reached it cannot open anything now
+                        if (client == null || client.Completion.IsCompleted)
+                            clientEnded.TrySetResult();
+                    }
                     // any session not announced as finished is a partial the shell owns
                     // deleting, on every exit path (crash, cancellation, escape)
                     if (sessionDir != null)
@@ -377,13 +612,32 @@ namespace FlickSnap.UI
             {
                 // Refresh under the same lock as capture so a hotkey can never
                 // overtake settings changes made while the previous overlay was open.
-                var args = CaptureArguments.BuildStandby(PathConstants.SessionData, SettingsRoot.Current,
-                    SettingsRoot.Current.General.LastSavePath);
+                var args = BuildArguments();
                 var fingerprint = JsonSerializer.Serialize(args);
                 if (fingerprint == _lastSettings)
                     return true;
+                // counted before the write: the answer can be read before the write returns
+                var hotkeys = CaptureArguments.CaptureHotkeysOf(args);
+                string previousHotkeys;
+                lock (_hotkeysGate)
+                {
+                    previousHotkeys = _sentHotkeys;
+                    if (hotkeys != previousHotkeys)
+                    {
+                        _sentHotkeys = hotkeys;
+                        _hotkeyAnswersDue++;
+                    }
+                }
                 if (!SendLocked(new CaptureCommand.Settings(args)))
                 {
+                    lock (_hotkeysGate)
+                    {
+                        if (hotkeys != previousHotkeys)
+                        {
+                            _sentHotkeys = previousHotkeys;
+                            _hotkeyAnswersDue--;
+                        }
+                    }
                     Transition(CaptureState.Ready, CaptureState.Waiting);
                     return false;
                 }
@@ -454,17 +708,21 @@ namespace FlickSnap.UI
             SettingsRoot.Current.Uploads.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.ShareRegion.PropertyChanged -= OnSettingsChanged;
             SettingsRoot.Current.Hotkeys.PropertyChanged -= OnSettingsChanged;
+            if (_hotkeys != null)
+                _hotkeys.CapturerArmedChanged -= OnCapturerArmedChanged;
             Interlocked.CompareExchange(ref _current, null, this);
             _onFallback = null;
             _stop.Cancel();
-            // Kill WITHOUT _stdinGate: a writer stuck in SendLocked on a full pipe would
-            // hold the lock, and this kill is the only thing that can unstick it; taking
-            // the lock here would deadlock the UI thread. The runner observes the
-            // kill/cancel and winds itself down (waiting for it here would stall the UI
-            // thread during shutdown or a warm-setting toggle) and disposes the client in its
+            // Its process's system hotkeys go with it. Cleared here, in order before anything a
+            // newer supervisor reports; this one's own reports are dropped from now on.
+            Dispatcher.UIThread.Post(() => _hotkeys?.SetHeldByCapturer(null));
+            // Kill WITHOUT _stdinGate, and off the UI thread: a writer stuck in SendLocked on a
+            // full pipe holds _stdinGate, and the client's own stdin lock, which Kill takes to
+            // close stdin; if the process does not die, that write stays blocked. The runner
+            // observes the kill/cancel and winds itself down (waiting for it here would stall the
+            // UI thread during shutdown or a warm-setting toggle) and disposes the client in its
             // finally.
-            try { Volatile.Read(ref _client)?.Kill(); }
-            catch { }
+            KillClientOffThread();
         }
     }
 }

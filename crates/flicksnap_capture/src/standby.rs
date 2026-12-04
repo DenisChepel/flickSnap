@@ -3,6 +3,8 @@
 //! complete CLI snapshots and explicit capture requests; the quit path (`quit`, EOF,
 //! a signal, a dead stdout) means the shell is done with us. The screenshot hotkeys
 //! are the shell's: it turns a press into the same `capture` request as a tray click.
+//! On Windows this process holds them instead while the shell lets it (`--region-hotkey`
+//! and its siblings), and starts the capture on the press itself (see `OsHotkeySync`).
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,9 @@ use crate::settings::{CaptureMode, CliArgs};
 enum Input {
     Settings(Vec<String>),
     Capture(CaptureMode),
+    /// A press of a gesture held as a system hotkey (Windows; there are none elsewhere).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Hotkey(flicksnap_hotkeys::Gesture),
     /// A malformed line, answered with `bad_command` in arrival order.
     Invalid(String),
 }
@@ -33,6 +38,7 @@ pub struct Standby {
     input_rx: mpsc::Receiver<Input>,
     parent_gone: Arc<AtomicBool>,
     capture_active: Arc<AtomicBool>,
+    os_hotkeys: OsHotkeySync,
 }
 
 impl Standby {
@@ -71,6 +77,7 @@ impl Standby {
         );
 
         let (input_tx, input_rx) = mpsc::channel();
+        let os_hotkeys = OsHotkeySync::start(input_tx.clone(), proxy.clone());
         flicksnap_ipc::read_commands::<capture::Command>(move |inbound| {
             let input = match inbound {
                 Inbound::Command(capture::Command::Settings {
@@ -97,6 +104,7 @@ impl Standby {
             input_rx,
             parent_gone,
             capture_active,
+            os_hotkeys,
         })
     }
 
@@ -106,23 +114,28 @@ impl Standby {
             self.capture_active
                 .store(false, Ordering::SeqCst);
 
-            // Everything queued meanwhile is stale: a raced capture request was
-            // superseded by the overlay the user just saw, and the shell re-sends
-            // settings before its next capture request. Capture requests
-            // and malformed lines are still answered, in arrival order.
+            // A capture request queued meanwhile is stale, superseded by the overlay
+            // the user just saw, and is refused; a hotkey pressed while the overlay was
+            // open is dropped, as the shell's hook does. A settings snapshot is applied:
+            // the shell sends one only when it changed, and one that raced the overlay
+            // (say the one taking the screenshot gestures back) would otherwise be lost.
+            // Everything is answered in arrival order.
             while let Ok(input) = self.input_rx.try_recv() {
                 match input {
+                    Input::Settings(raw_args) => apply_settings(args, &mut self.os_hotkeys, raw_args),
                     Input::Capture(_) => out().error(ErrorCode::Rejected, "a capture was already open", false),
                     Input::Invalid(reason) => out().error(ErrorCode::BadCommand, reason, false),
-                    Input::Settings(_) => {}
+                    Input::Hotkey(_) => {}
                 }
             }
 
+            self.os_hotkeys.update(args);
             out().emit(&Event::Ready {});
             let mut app = StandbyApp {
                 args,
                 input_rx: &self.input_rx,
                 parent_gone: &self.parent_gone,
+                os_hotkeys: &mut self.os_hotkeys,
                 selected: None,
             };
             event_loop.run_app_on_demand(&mut app)?;
@@ -166,23 +179,26 @@ struct StandbyApp<'a> {
     args: &'a mut CliArgs,
     input_rx: &'a mpsc::Receiver<Input>,
     parent_gone: &'a AtomicBool,
+    os_hotkeys: &'a mut OsHotkeySync,
     selected: Option<CaptureMode>,
 }
 
-impl StandbyApp<'_> {
-    fn apply_settings(&mut self, raw_args: Vec<String>) {
-        let rejection = match CliArgs::try_parse_from(std::iter::once("flicksnap_capture".to_string()).chain(raw_args)) {
-            Ok(next) if next.standby => {
-                *self.args = next;
-                return;
-            }
-            Ok(_) => "settings snapshot must include --standby".to_string(),
-            Err(err) => err.to_string(),
-        };
-        // A rejected snapshot changes nothing: the previous settings stay.
-        out().error(ErrorCode::Rejected, format!("rejected settings snapshot: {rejection}"), false);
-    }
+/// Replaces `args` with a settings snapshot and holds its screenshot gestures.
+fn apply_settings(args: &mut CliArgs, os_hotkeys: &mut OsHotkeySync, raw_args: Vec<String>) {
+    let rejection = match CliArgs::try_parse_from(std::iter::once("flicksnap_capture".to_string()).chain(raw_args)) {
+        Ok(next) if next.standby => {
+            *args = next;
+            os_hotkeys.update(args);
+            return;
+        }
+        Ok(_) => "settings snapshot must include --standby".to_string(),
+        Err(err) => err.to_string(),
+    };
+    // A rejected snapshot changes nothing: the previous settings stay.
+    out().error(ErrorCode::Rejected, format!("rejected settings snapshot: {rejection}"), false);
+}
 
+impl StandbyApp<'_> {
     /// One pass over everything that can need attention. Shared by `about_to_wait`
     /// and `user_event`: on Windows, `exit()` is only observed when it is set inside
     /// message dispatch — a wake-up whose work was deferred to the next
@@ -211,10 +227,23 @@ impl StandbyApp<'_> {
         }
         while let Ok(input) = self.input_rx.try_recv() {
             match input {
-                Input::Settings(args) => self.apply_settings(args),
+                Input::Settings(raw_args) => apply_settings(self.args, self.os_hotkeys, raw_args),
                 Input::Capture(mode) => {
                     self.selected = Some(mode);
                     return true;
+                }
+                Input::Hotkey(gesture) => {
+                    // Against the current settings: a gesture the shell has just taken back
+                    // (a snapshot that arrived after the press) starts nothing.
+                    let hotkeys = self.args.capture_hotkeys();
+                    if let Some(&(_, mode)) = hotkeys
+                        .iter()
+                        .find(|(held, _)| *held == gesture)
+                    {
+                        log::info!("system hotkey {gesture} pressed: {mode:?} capture");
+                        self.selected = Some(mode);
+                        return true;
+                    }
                 }
                 Input::Invalid(reason) => out().error(ErrorCode::BadCommand, reason, false),
             }
@@ -250,6 +279,95 @@ impl ApplicationHandler for StandbyApp<'_> {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _window_id: winit::window::WindowId, _event: winit::event::WindowEvent) {}
+}
+
+/// The screenshot gestures this process holds as system hotkeys (Windows; a no-op elsewhere).
+///
+/// The shell's low-level hook sees every press, but a hook never earns a process the right to
+/// take the foreground: Windows grants it to the process a system hotkey is delivered to, until
+/// the next input (the key-up, which goes to the app in front). Without it the overlay cannot
+/// come up over an app that holds the foreground in fullscreen (a video player sits in its own
+/// z-order band above every desktop window until it loses the foreground). So this process, the
+/// one that shows the overlay, holds the gestures and starts the capture on the press itself,
+/// as one process and one hop: the press wakes the standby loop, which grabs the screen and shows
+/// the overlay while the key is still down. The shell learns of the capture from `session`, and
+/// leaves each gesture this reports held (`hotkeys`) out of its hook. The registrations live on
+/// their own thread and outlast every capture cycle; they go with the process.
+struct OsHotkeySync {
+    #[cfg(windows)]
+    hotkeys: Option<flicksnap_hotkeys::os_hotkeys::OsHotkeys>,
+    /// The gestures last asked for, each with its capture: each change is answered once, an
+    /// unchanged snapshot not at all. With the capture, as the shell compares them.
+    asked: Option<Vec<(flicksnap_hotkeys::Gesture, CaptureMode)>>,
+}
+
+impl OsHotkeySync {
+    /// Starts the registration thread with nothing held. A press goes to the standby loop as
+    /// [`Input::Hotkey`].
+    #[cfg(windows)]
+    fn start(input: mpsc::Sender<Input>, proxy: EventLoopProxy<()>) -> Self {
+        use flicksnap_hotkeys::os_hotkeys::{OsHotkeyEvent, OsHotkeys};
+
+        let hotkeys = OsHotkeys::start(move |event| match event {
+            OsHotkeyEvent::Held(held) => report_held(&held),
+            OsHotkeyEvent::Pressed(gesture) => {
+                if input.send(Input::Hotkey(gesture)).is_ok() {
+                    let _ = proxy.send_event(());
+                }
+            }
+        });
+        // Not fatal: without it the shell's hook keeps every gesture, as before.
+        let hotkeys = hotkeys
+            .map_err(|e| log::warn!("system hotkeys unavailable: {e}"))
+            .ok();
+        Self {
+            hotkeys,
+            asked: None,
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn start(_input: mpsc::Sender<Input>, _proxy: EventLoopProxy<()>) -> Self {
+        Self {
+            asked: None,
+        }
+    }
+
+    /// Holds exactly the capture gestures of `args`. Every change of them, the first snapshot's
+    /// included, is answered with one `hotkeys` event, in order: the shell counts on that to know
+    /// when the gestures are let go (CAPTURE_PROTOCOL.md §1.2). Where none can be held, the
+    /// answer is that none are.
+    fn update(&mut self, args: &CliArgs) {
+        let asked = args.capture_hotkeys();
+        if self.asked.as_ref() == Some(&asked) {
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(hotkeys) = &self.hotkeys {
+            // the registration thread answers
+            hotkeys.set(
+                asked
+                    .iter()
+                    .map(|&(gesture, _)| gesture)
+                    .collect(),
+            );
+            self.asked = Some(asked);
+            return;
+        }
+        self.asked = Some(asked);
+        report_held(&[]);
+    }
+}
+
+/// The `hotkeys` answer: the gestures held now.
+fn report_held(held: &[flicksnap_hotkeys::Gesture]) {
+    log::info!("holding system hotkeys: {held:?}");
+    out().emit(&Event::Hotkeys {
+        held: held
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    });
 }
 
 fn create_session_dir(root: &Path) -> anyhow::Result<PathBuf> {

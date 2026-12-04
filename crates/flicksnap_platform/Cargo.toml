@@ -24,6 +24,8 @@ windows = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     # AllowSetForegroundWindow, ASFW_ANY (foreground::grant)
     "Win32_UI_WindowsAndMessaging",
+    # SHQueryUserNotificationState (foreground::fullscreen_app_in_front)
+    "Win32_UI_Shell",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -8,6 +8,6 @@ namespace FlickSnap.Interop
     /// The loader refuses a library whose <c>flicksnap_interop_abi_hash</c> differs.</summary>
     internal static class InteropAbi
     {
-        public const ulong Hash = 0xA05E98E140589797UL;
+        public const ulong Hash = 0xB5224F208261E9F0UL;
     }
 }

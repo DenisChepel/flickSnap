@@ -14,8 +14,17 @@
 //! the chain breaks the moment our window goes away: the scrolling capture
 //! then cannot raise the window the user selected, and refuses to run
 //! rather than photograph whatever is covering it.
+//!
+//! When the shell opens nothing (a cancel, a copy, a save), the keyboard goes
+//! back to the window the user was in instead, by name: left to itself,
+//! Windows activates whichever window it picks next, and it passes over a
+//! fullscreen Store app (a video in the Media Player) for the desktop window
+//! underneath.
 
 use std::sync::OnceLock;
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow};
 
 /// The shell's pid, from `--shell-pid`. Set once during startup, before any
 /// window exists; `None` in a standalone run, where there is no shell.
@@ -70,4 +79,36 @@ pub fn allow_any_foreground() {
     if let Err(e) = flicksnap_platform::foreground::grant(None) {
         debug!("AllowSetForegroundWindow(ASFW_ANY) refused ({e}); the browser may only flash in the taskbar");
     }
+}
+
+/// The foreground window, unless there is none or it is one of ours (the
+/// overlay of a cycle that is showing again).
+pub fn foreground_window() -> Option<isize> {
+    // SAFETY: GetForegroundWindow takes nothing; GetWindowThreadProcessId
+    // writes the pid through a valid pointer and tolerates a stale handle.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        (pid != std::process::id()).then_some(hwnd.0 as isize)
+    }
+}
+
+/// Bring `window` (from [`foreground_window`]) to the front again.
+///
+/// Best-effort like the grants: it works while this process may set the
+/// foreground (the overlay in front, or the user's last input on a window of
+/// ours, such as the SAVE dialog). A refusal, or a window that is gone,
+/// leaves the choice to Windows. Whether the window is now in front.
+pub fn give_back(window: isize) -> bool {
+    // SAFETY: SetForegroundWindow takes any HWND value and fails on one that
+    // is no longer a window.
+    let given = unsafe { SetForegroundWindow(HWND(window as *mut _)) }.as_bool();
+    if !given {
+        debug!("SetForegroundWindow({window:#x}) refused; Windows picks the next foreground window");
+    }
+    given
 }

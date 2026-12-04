@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use crate::session_output::{
 };
 use crate::settings::{CaptureMode, CapturerSettings};
 use crate::sync::{Latch, VisibleLatch};
-use crate::system::{CapturedDesktop, MonitorInfo, SystemInterop, WindowTarget};
+use crate::system::{CapturedDesktop, ForegroundWindow, MonitorInfo, SystemInterop, WindowTarget};
 use crate::telemetry::startup::StartupTimings;
 use crate::ui::command::Command;
 use crate::ui::components::panel;
@@ -60,6 +61,16 @@ pub struct App {
     /// How the cycle ended, once `finish_cycle` ran: the one-shot run's `done`
     /// says `cancelled` or `finished` from it.
     finished: Option<CycleAction>,
+    /// The window the user was in when the overlay took the foreground: it
+    /// gets the keyboard back when the cycle ends with nothing for the shell
+    /// to open (see [`CycleAction::returns_focus`]).
+    return_focus: Option<ForegroundWindow>,
+    /// Whether an action already gave the keyboard back to [`Self::return_focus`] as it hid the
+    /// overlay (COPY, OCR COPY), and Windows let it: `finish_cycle` must not ask again, from a
+    /// process that is no longer in front. A refusal leaves it false, so `finish_cycle` retries.
+    /// Cleared when the overlay takes the keyboard back ([`Self::show_all_windows`]). A `Cell`
+    /// because that re-show runs through `&self`.
+    focus_returned: Cell<bool>,
 }
 
 /// All state for the single capture this process serves. Built in
@@ -181,6 +192,16 @@ pub enum CycleAction {
     Canceled,
 }
 
+impl CycleAction {
+    /// Whether the keyboard goes back to the window the user was in: the
+    /// shell opens nothing for these endings. The rest bring a window of
+    /// their own forward (an editor, the recorder, a browser, an upload),
+    /// for which the shell gets the foreground rights instead.
+    fn returns_focus(self) -> bool {
+        matches!(self, Self::Copy | Self::Save | Self::OcrCopy | Self::Canceled)
+    }
+}
+
 // ── Free helpers over (app, cycle) state ────────────────────────────
 // Plain functions (not methods) so callers holding a `&mut CaptureCycle`
 // split off `self.cycle` can still use them alongside the `App` fields.
@@ -203,11 +224,21 @@ fn broadcast_mouse_state(windows: &WindowSet, input: &InteractionState) {
 /// holds. Handing them back costs nothing when nobody needs them: the grant
 /// is consumed by a single `SetForegroundWindow` and otherwise expires.
 ///
+/// `return_focus`: the window the user was in, for an ending the shell opens
+/// nothing for. It is brought forward before the overlay goes, while this
+/// process still may: left to itself, Windows activates the window it picks
+/// next, which passes over a fullscreen video for the window underneath.
+///
 /// Deliberately not folded into [`WindowSet::hide_all`], which also serves
 /// the transient hides that a retry dialog re-shows from.
-fn hide_overlay_for_action(windows: &WindowSet) {
+///
+/// Whether `return_focus` is now in front: false when there was none or
+/// Windows refused, so `finish_cycle` knows whether to try again.
+fn hide_overlay_for_action(windows: &WindowSet, return_focus: Option<ForegroundWindow>) -> bool {
+    let returned = return_focus.is_some_and(SystemInterop::return_foreground);
     SystemInterop::hand_foreground_to_shell();
     windows.hide_all();
+    returned
 }
 
 /// Put an overlay window on screen without activating it or making it key,
@@ -756,6 +787,8 @@ impl App {
             cycle: Some(cycle),
             fatal: None,
             finished: None,
+            return_focus: None,
+            focus_returned: Cell::new(false),
         }
     }
 
@@ -791,8 +824,12 @@ impl App {
         // Every exit path that has a live cycle comes through here, so this is
         // also the last hide before the process itself goes away. Hence the
         // foreground handback rather than a bare hide, even though the action
-        // dispatches have usually done it already.
-        hide_overlay_for_action(&self.windows);
+        // dispatches have usually done it already. A SAVE gives the keyboard
+        // back only here, after its dialog; COPY and OCR COPY already did, before the overlay went.
+        let return_focus = self
+            .return_focus
+            .filter(|_| action.returns_focus() && !self.focus_returned.get());
+        hide_overlay_for_action(&self.windows, return_focus);
         // Idempotent (guarded by a static in window.rs) even when cursors
         // were already restored via update_cursor_visibility.
         set_hardware_cursor_visible(true);
@@ -813,8 +850,14 @@ impl App {
         event_loop.exit();
     }
 
+    /// Re-shows the overlay after an action hid it (a retry, a canceled dialog) and takes the
+    /// keyboard back: the hide gave it away, possibly to the window the user was in.
     fn show_all_windows(&self) {
+        self.focus_returned.set(false);
         self.windows.show_all();
+        if let Some(window) = self.windows.first() {
+            window.focus();
+        }
         if let Some(cycle) = self.cycle.as_ref() {
             update_cursor_visibility(&self.windows, cycle);
         }
@@ -1241,7 +1284,7 @@ impl App {
         // action: the shell passes those rights straight to the scrolling
         // capture driver, which needs them to raise the window the user
         // picked over whatever is covering it.
-        hide_overlay_for_action(&self.windows);
+        hide_overlay_for_action(&self.windows, None);
         match write_scroll_action(&session_dir, selection, point, 0, &self.monitors) {
             ActionResult::Success => self.finish_cycle(event_loop, CycleAction::Scroll),
             ActionResult::Canceled => self.show_all_windows(),
@@ -1305,7 +1348,8 @@ impl App {
 
         match command {
             Command::Copy => {
-                hide_overlay_for_action(&self.windows);
+                let returned = hide_overlay_for_action(&self.windows, self.return_focus);
+                self.focus_returned.set(returned);
                 let result = match screenshot {
                     Some(screenshot) => copy_to_clipboard(screenshot),
                     None => ActionResult::Failed("No selection or buffer".into()),
@@ -1314,6 +1358,8 @@ impl App {
                     ActionResult::Success => self.finish_cycle(event_loop, CycleAction::Copy),
                     ActionResult::Canceled => self.show_all_windows(),
                     ActionResult::Failed(msg) => {
+                        // the dialog takes the foreground: a cancel gives the keyboard back after it
+                        self.focus_returned.set(false);
                         if xdialog::show_message_retry_cancel("flickSnap Capture", "Copy to Clipboard Failed", &msg, ErrorIcon)
                             .unwrap_or(false)
                         {
@@ -1325,7 +1371,7 @@ impl App {
                 }
             }
             Command::Save => {
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 let result = match screenshot {
                     Some(screenshot) => match self.windows.get(&window_id) {
                         Some(handle) => handle.save_to_file(screenshot, &cycle.settings),
@@ -1360,7 +1406,7 @@ impl App {
                 } else {
                     (SessionAction::Edit, CycleAction::Edit)
                 };
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 let result = match screenshot {
                     Some(screenshot) => write_session(&session_dir, screenshot, cycle.settings.capture_mode == CaptureMode::Window, action),
                     None => ActionResult::Failed("No selection or buffer".into()),
@@ -1390,7 +1436,7 @@ impl App {
                     log::info!("command SearchImage ignored: no --session-dir provided");
                     return;
                 };
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 let result = match screenshot {
                     Some(screenshot) => write_image_search_action(&session_dir, screenshot),
                     None => ActionResult::Failed("No selection or buffer".into()),
@@ -1438,7 +1484,7 @@ impl App {
                     log::info!("command Video ignored: no --session-dir provided");
                     return;
                 };
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 let result = match (cycle.input.selection, cycle.desktop_buffer.as_deref()) {
                     (Some(sel), Some(buf)) => {
                         write_video_action(&session_dir, sel, cycle.input.selection_radius, buf, cursor_visible, &self.monitors)
@@ -1470,7 +1516,7 @@ impl App {
                     log::info!("command Share ignored: no --session-dir provided");
                     return;
                 };
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 let result = match cycle.input.selection {
                     Some(sel) => write_share_action(&session_dir, sel, &self.monitors),
                     None => ActionResult::Failed("No selection".into()),
@@ -1662,11 +1708,14 @@ impl App {
                     return;
                 };
                 let text = outcome.full_text.clone();
-                hide_overlay_for_action(&self.windows);
+                let returned = hide_overlay_for_action(&self.windows, self.return_focus);
+                self.focus_returned.set(returned);
                 match copy_text_to_clipboard(&text) {
                     ActionResult::Success => self.finish_cycle(event_loop, CycleAction::OcrCopy),
                     ActionResult::Canceled => self.show_all_windows(),
                     ActionResult::Failed(msg) => {
+                        // the dialog takes the foreground: a cancel gives the keyboard back after it
+                        self.focus_returned.set(false);
                         if xdialog::show_message_retry_cancel("flickSnap Capture", "Copy to Clipboard Failed", &msg, ErrorIcon)
                             .unwrap_or(false)
                         {
@@ -1741,7 +1790,7 @@ impl App {
                     log::info!("command OcrUpload ignored: recognized text is empty");
                     return;
                 }
-                hide_overlay_for_action(&self.windows);
+                hide_overlay_for_action(&self.windows, None);
                 match write_ocr_upload_action(&session_dir, &text) {
                     ActionResult::Success => self.finish_cycle(event_loop, CycleAction::OcrUpload),
                     ActionResult::Canceled => self.show_all_windows(),
@@ -1931,15 +1980,27 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if ready >= pending.expected {
+                    // before any overlay window can take the foreground
+                    self.return_focus = SystemInterop::foreground_window();
                     self.startup.mark_show_start();
                     self.windows.show_all();
                     self.startup.mark_shown();
-                    if let Some(h) = self.windows.first() {
-                        h.focus();
-                    }
+                    let focused = self
+                        .windows
+                        .first()
+                        .is_none_or(|h| h.focus());
                     update_cursor_visibility(&self.windows, cycle);
                     pending.visible_latch.signal_all();
                     cycle.pending_show = None;
+                    // Refused the foreground while a fullscreen app holds it: the overlay is behind
+                    // that app (a fullscreen Store app is above every desktop window, topmost ones
+                    // included), where it can be neither seen nor dismissed, and would surface
+                    // only when the app closes. Leave as a cancel instead.
+                    if !focused && flicksnap_platform::foreground::fullscreen_app_in_front() {
+                        warn!("a fullscreen app holds the foreground and hides the overlay; cancelling the capture");
+                        self.finish_cycle(event_loop, CycleAction::Canceled);
+                        return;
+                    }
                     broadcast_mouse_state(&self.windows, &cycle.input);
                     broadcast_ui_state(&self.windows, &self.monitors, &self.ui_monitors, cycle);
                     // The one place the whole startup timeline is complete and
@@ -2854,6 +2915,19 @@ mod tests {
 
         i.scroll_pick_mode = true;
         assert_eq!(escape_step(&i), EscapeStep::ExitScrollPick);
+    }
+
+    /// The keyboard goes back to the user's window only when the shell opens
+    /// nothing; every other ending brings a window of its own forward.
+    #[test]
+    fn only_endings_that_open_nothing_return_the_keyboard() {
+        use CycleAction::*;
+        for action in [Copy, Save, OcrCopy, Canceled] {
+            assert!(action.returns_focus(), "{action:?}");
+        }
+        for action in [Edit, Upload, Video, Share, Scroll, SearchImage, OcrSearch, OcrUpload] {
+            assert!(!action.returns_focus(), "{action:?}");
+        }
     }
 
     #[test]

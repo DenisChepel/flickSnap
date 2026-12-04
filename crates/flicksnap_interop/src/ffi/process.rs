@@ -67,6 +67,32 @@ pub unsafe extern "C" fn flicksnap_process_allow_foreground_windows(process_id: 
     })
 }
 
+/// Windows: whether an app that sits above every desktop window holds the foreground
+/// (`out_in_front`, 1 or 0): a fullscreen Store app or a Direct3D game in exclusive mode, by the
+/// shell's `SHQueryUserNotificationState` (`flicksnap_platform::foreground::fullscreen_app_in_front`). A
+/// window of ours refused the foreground while this is 1 is behind that app, not merely unfocused.
+///
+/// Status: `FLICKSNAP_OK`; `FLICKSNAP_E_INVALID_ARG` for a null `out_in_front`;
+/// `FLICKSNAP_E_UNSUPPORTED` off Windows (no app can hold the screen that way there).
+///
+/// Thread: any thread.
+#[no_mangle]
+pub unsafe extern "C" fn flicksnap_process_fullscreen_app_in_front_windows(out_in_front: *mut u8) -> i32 {
+    panic::guard("flicksnap_process_fullscreen_app_in_front_windows", || {
+        let out_in_front = util::out(out_in_front, "out_in_front")?;
+        *out_in_front = 0;
+        #[cfg(windows)]
+        {
+            *out_in_front = util::to_flag(flicksnap_platform::foreground::fullscreen_app_in_front());
+            Ok(FLICKSNAP_OK)
+        }
+        #[cfg(not(windows))]
+        {
+            Err(Error::unsupported("a fullscreen app holds the screen this way only on Windows"))
+        }
+    })
+}
+
 /// Makes the FFmpeg libraries in the UTF-8 directory `path` loadable by absolute path, one call on
 /// every OS:
 /// - Windows: `SetDllDirectoryW(path)`, so avcodec's own imports (libx264, zlib, srt) resolve

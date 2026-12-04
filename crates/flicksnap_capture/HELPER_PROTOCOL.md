@@ -467,14 +467,17 @@ from the parser, never a `rejected`.
 Commands (standby only; one-shot ignores stdin except EOF/`quit`), shapes otherwise unchanged:
 `settings {args: [string]}` (no reply, or `error{code:"rejected"}` for a snapshot that does
 not parse), `capture {mode: CaptureMode}` (`error{code:"rejected"}` while a capture is open).
-The capturer registers no hotkeys: the shell's own hook turns a screenshot press into a
-`capture` request.
+The shell's own hook turns a screenshot press into a `capture` request, except on Windows for
+the screenshot gestures the standby capturer holds as system hotkeys (`--region-hotkey` and its
+siblings, CAPTURE_PROTOCOL.md §1.2): it reports them with `hotkeys`, and a press starts the
+capture there, reported as `session` like a requested one.
 
 | Event | Old line | Fields |
 |---|---|---|
 | `ready` | `FLICKSNAP_STANDBY_READY` | |
 | `session` | `FLICKSNAP_SESSION <dir>` | `dir: string` |
 | `capture_finished` | `FLICKSNAP_CAPTURE_FINISHED <dir>` | `dir: string` (standby, per capture; not terminal) |
+| `hotkeys` | (none) | `held: [string]`: the `--*-hotkey` gestures Windows accepted, once per change of those asked for, the first snapshot's included (standby; empty off Windows) |
 | `error` | `FLICKSNAP_IPC_ERROR <text>` | non-fatal: `code: "rejected"` (bad snapshot, capture while busy) or `"io_failed"` (session dir) |
 | `done` **T** | (none) | `result: "finished" \| "cancelled" \| "stopped"`, `dir?: string` |
 

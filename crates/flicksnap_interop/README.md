@@ -244,7 +244,7 @@ the crate's own tests.
 | infra: `version`, `error`, `string`, `log`, `selftest` | 7 | version and ABI hash, last error, string free, log sink, the boundary self-test |
 | `screens`, `pixels`, `idle`, `system`, `cursor` | 11 | the monitor list, screen grab and pixel read, idle time, animation preference, cursor position (screens and grab: flicksnap_desktop) |
 | `window` | 10 | overlay setup, capture exclusion, foreground, bounds, the foreground watch |
-| `ipc`, `process` | 5 | the stdout guard, the kill-on-close job, the foreground grant, FFmpeg preparation, package identity |
+| `ipc`, `process` | 6 | the stdout guard, the kill-on-close job, the foreground grant, whether a fullscreen app holds the foreground, FFmpeg preparation, package identity |
 | `app`, `services`, `permissions` | 4 | activation policy, the NSServices provider, permission state and request (flicksnap_platform) |
 | `devices`, `audio_output`, `audio_input` | 10 | camera and audio device lists, CoreAudio output and microphone input |
 | `gpu` | 19 | the D3D12 or Metal device, the readback ring, the NV12 converter and its textures |

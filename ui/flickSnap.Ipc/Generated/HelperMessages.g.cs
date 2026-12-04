@@ -1327,6 +1327,7 @@ namespace FlickSnap.Ipc
         public sealed record Ready : CaptureEvent;
         public sealed record Session(string Dir) : CaptureEvent;
         public sealed record CaptureFinished(string Dir) : CaptureEvent;
+        public sealed record Hotkeys(IReadOnlyList<string> Held) : CaptureEvent;
         public sealed record Done(CaptureResult Result, string Dir) : CaptureEvent;
         public sealed record Error(string Code, string Message, bool Fatal) : CaptureEvent, IIpcError;
     }
@@ -1379,6 +1380,20 @@ namespace FlickSnap.Ipc
                         }
                     }
                     return new CaptureEvent.CaptureFinished(_dir);
+                }
+                case "hotkeys":
+                {
+                    var r = IpcJson.Open(utf8);
+                    IReadOnlyList<string> _held = Array.Empty<string>();
+                    while (IpcJson.NextProperty(ref r, out var name))
+                    {
+                        switch (name)
+                        {
+                            case "held": _held = IpcJson.ReadList<string>(ref r, IpcJson.ReadString); break;
+                            default: r.Skip(); break;
+                        }
+                    }
+                    return new CaptureEvent.Hotkeys(_held);
                 }
                 case "done":
                 {
@@ -1433,6 +1448,10 @@ namespace FlickSnap.Ipc
                 case CaptureEvent.CaptureFinished m:
                     w.WriteString("type", "capture_finished");
                     w.WritePropertyName("dir"); w.WriteStringValue(m.Dir ?? "");
+                    break;
+                case CaptureEvent.Hotkeys m:
+                    w.WriteString("type", "hotkeys");
+                    w.WritePropertyName("held"); w.WriteStartArray(); foreach (var item in m.Held ?? Array.Empty<string>()) { w.WriteStringValue(item ?? ""); } w.WriteEndArray();
                     break;
                 case CaptureEvent.Done m:
                     w.WriteString("type", "done");
@@ -1567,7 +1586,7 @@ namespace FlickSnap.Ipc
             isTerminal: e => e is ScrollEvent.Done || e is IIpcError { Fatal: true });
 
         public static readonly HelperSpec<CaptureEvent, CaptureCommand> Capture = new(
-            catalog: "capture", catalogHash: "82e472cff9ce3f77", quitGrace: TimeSpan.FromMilliseconds(5000),
+            catalog: "capture", catalogHash: "b057f5deba05d556", quitGrace: TimeSpan.FromMilliseconds(5000),
             decode: CaptureCodec.DecodeEvent, encode: CaptureCodec.EncodeCommand,
             encodeEvent: CaptureCodec.EncodeEvent, decodeCommand: CaptureCodec.DecodeCommand,
             isTerminal: e => e is CaptureEvent.Done || e is IIpcError { Fatal: true });
@@ -1619,6 +1638,7 @@ namespace FlickSnap.Ipc
             new("capture", "event ready", """{"type":"ready"}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
             new("capture", "event session", """{"type":"session","dir":"/tmp/flicksnap/session-1"}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
             new("capture", "event capture_finished", """{"type":"capture_finished","dir":"/tmp/flicksnap/session-1"}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
+            new("capture", "event hotkeys", """{"type":"hotkeys","held":["PageUp","Control+PrintScreen"]}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
             new("capture", "event done", """{"type":"done","result":"finished","dir":"/tmp/flicksnap/session-1"}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
             new("capture", "event error", """{"type":"error","code":"bad_command","message":"unknown command 'mvoe'","fatal":false}""", line => CaptureCodec.EncodeEvent(CaptureCodec.DecodeEvent(line))),
             new("capture", "command settings", """{"type":"settings","args":["--theme","dark"]}""", line => CaptureCodec.EncodeCommand(CaptureCodec.DecodeCommand(line))),

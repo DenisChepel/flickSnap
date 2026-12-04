@@ -11,7 +11,7 @@ use flicksnap_interop::ffi::error::flicksnap_last_error_message;
 use flicksnap_interop::ffi::ipc::flicksnap_ipc_claim_stdout;
 use flicksnap_interop::ffi::process::{
     flicksnap_process_allow_foreground_windows, flicksnap_process_assign_kill_on_close_job_windows,
-    flicksnap_process_package_full_name_windows, flicksnap_process_prepare_ffmpeg_dir,
+    flicksnap_process_fullscreen_app_in_front_windows, flicksnap_process_package_full_name_windows, flicksnap_process_prepare_ffmpeg_dir,
 };
 use flicksnap_interop::ffi::status::FlickSnapInteropStatus as S;
 use flicksnap_interop::ffi::string::flicksnap_string_free;
@@ -107,6 +107,22 @@ fn the_foreground_grant_is_windows_only() {
         assert_eq!(any, S::Unsupported as i32);
         assert_eq!(one, S::Unsupported as i32);
     }
+}
+
+#[test]
+fn the_fullscreen_app_query_is_windows_only_and_checks_its_out_pointer() {
+    let mut in_front = 7u8;
+    let status = unsafe { flicksnap_process_fullscreen_app_in_front_windows(&mut in_front) };
+    if cfg!(windows) {
+        // the answer depends on the desktop the test runs on; it is a flag either way
+        assert_eq!(status, S::Ok as i32, "{}", last_error());
+        assert!(in_front <= 1);
+    } else {
+        assert_eq!(status, S::Unsupported as i32);
+        assert_eq!(in_front, 0);
+    }
+    let null = unsafe { flicksnap_process_fullscreen_app_in_front_windows(ptr::null_mut()) };
+    assert_eq!(null, S::InvalidArg as i32);
 }
 
 #[test]

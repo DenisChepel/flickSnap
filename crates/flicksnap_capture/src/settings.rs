@@ -302,6 +302,56 @@ pub struct CliArgs {
     /// refused, so a stray value costs the key, never the capture.
     #[arg(long, value_name = "KEYS", default_value = "x", value_parser = parse_magnifier_keys)]
     pub magnifier_keys: MagnifierKeys,
+
+    /// Standby on Windows: a gesture (`Control+PrintScreen`, the flicksnap_hotkeys wire form)
+    /// that starts a region capture, once per gesture. This process holds it as a system hotkey
+    /// and starts the capture on the press itself, which is what lets the overlay take the
+    /// foreground over a fullscreen app (CAPTURE_PROTOCOL.md §1.2). Accepted and ignored off
+    /// Windows.
+    #[arg(long = "region-hotkey", value_name = "GESTURE", requires = "standby", value_parser = parse_gesture)]
+    pub region_hotkeys: Vec<flicksnap_hotkeys::Gesture>,
+
+    /// As `--region-hotkey`, for a capture of the screen under the mouse.
+    #[arg(long = "screen-hotkey", value_name = "GESTURE", requires = "standby", value_parser = parse_gesture)]
+    pub screen_hotkeys: Vec<flicksnap_hotkeys::Gesture>,
+
+    /// As `--region-hotkey`, for a capture of the active window.
+    #[arg(long = "window-hotkey", value_name = "GESTURE", requires = "standby", value_parser = parse_gesture)]
+    pub window_hotkeys: Vec<flicksnap_hotkeys::Gesture>,
+}
+
+impl CliArgs {
+    /// Every `--*-hotkey` gesture with the capture it starts, region first. A gesture given for
+    /// two modes keeps the first.
+    pub fn capture_hotkeys(&self) -> Vec<(flicksnap_hotkeys::Gesture, CaptureMode)> {
+        let mut hotkeys: Vec<(flicksnap_hotkeys::Gesture, CaptureMode)> = Vec::new();
+        let modes = [
+            (&self.region_hotkeys, CaptureMode::Region),
+            (&self.screen_hotkeys, CaptureMode::Screen),
+            (&self.window_hotkeys, CaptureMode::Window),
+        ];
+        for (gestures, mode) in modes {
+            for &gesture in gestures {
+                if !hotkeys
+                    .iter()
+                    .any(|(held, _)| *held == gesture)
+                {
+                    hotkeys.push((gesture, mode));
+                }
+            }
+        }
+        hotkeys
+    }
+}
+
+fn parse_gesture(s: &str) -> Result<flicksnap_hotkeys::Gesture, String> {
+    let gesture: flicksnap_hotkeys::Gesture = s
+        .parse()
+        .map_err(|e: flicksnap_hotkeys::ParseGestureError| e.to_string())?;
+    gesture
+        .validate()
+        .map_err(|e| e.to_string())?;
+    Ok(gesture)
 }
 
 /// `--magnifier-keys` parsed: the usable letters, lowercase, in order, each once.
@@ -498,6 +548,49 @@ mod tests {
                 .into_settings()
                 .rounded_window_corners
         );
+    }
+
+    /// Standby takes each capture's gestures in the hotkey crate's wire form, once per flag; a
+    /// gesture given for two captures starts the first, a gesture with no key or a bare modifier
+    /// is refused, and so is a flag outside standby.
+    #[test]
+    fn capture_hotkeys_parse_as_gestures_in_standby_only() {
+        use flicksnap_hotkeys::{Gesture, Key, Modifiers};
+
+        let standby = ["flicksnap_capture", "--standby", "--session-root", "C:\\sessions"];
+        assert!(CliArgs::parse_from(standby)
+            .capture_hotkeys()
+            .is_empty());
+        let args = CliArgs::parse_from(standby.into_iter().chain([
+            "--window-hotkey",
+            "PageUp",
+            "--region-hotkey",
+            "PageUp",
+            "--region-hotkey",
+            "Control+PrintScreen",
+            "--screen-hotkey",
+            "Alt+PrintScreen",
+        ]));
+        assert_eq!(
+            args.capture_hotkeys(),
+            [
+                (Gesture::new(Key::PageUp, Modifiers::NONE), CaptureMode::Region),
+                (Gesture::new(Key::PrintScreen, Modifiers::CONTROL), CaptureMode::Region),
+                (Gesture::new(Key::PrintScreen, Modifiers::ALT), CaptureMode::Screen),
+            ]
+        );
+        for bad in ["None", "Control+LeftCtrl", "Control+Nope"] {
+            assert!(
+                CliArgs::try_parse_from(
+                    standby
+                        .into_iter()
+                        .chain(["--region-hotkey", bad])
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(CliArgs::try_parse_from(["flicksnap_capture", "--region-hotkey", "PageUp"]).is_err());
     }
 
     #[test]

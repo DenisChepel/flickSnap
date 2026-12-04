@@ -276,6 +276,8 @@ namespace FlickSnap.UI
         private readonly List<HotkeyEntry> _entries;
         private readonly Dictionary<HotkeyId, Action> _actions = new();
         private readonly HashSet<HotkeyId> _switchedOff = new();
+        private HashSet<HotkeyGesture> _heldByCapturer = new();
+        private volatile bool _capturerArmed = true;
         private RecordingSession _recording;
         private bool _disposed;
 
@@ -365,6 +367,60 @@ namespace FlickSnap.UI
         }
 
         public bool IsEnabled(HotkeyId id) => !_switchedOff.Contains(id);
+
+        /// <summary>The screenshot actions, whose gestures the standby capturer may hold as system
+        /// hotkeys (<see cref="SetHeldByCapturer"/>).</summary>
+        internal static bool IsCapturerHeld(HotkeyId id) =>
+            id is HotkeyId.CaptureRegion or HotkeyId.CaptureFullscreen or HotkeyId.CaptureActive;
+
+        /// <summary>
+        /// Whether the standby capturer may hold the screenshot gestures and start a capture on a
+        /// press by itself (Windows, CAPTURE_PROTOCOL.md §1.2). Not while a press must go through
+        /// this process's own action instead: during Draw on Screen (the keyboard goes back to the
+        /// drawing after the capture, and the eyedropper captures through the one-shot path) or a
+        /// capture this process runs itself. Read from any thread; set on the UI thread.
+        /// </summary>
+        public bool IsCapturerArmed => _capturerArmed;
+
+        /// <summary>Raised on the UI thread after <see cref="IsCapturerArmed"/> changes, so the
+        /// capturer's settings follow.</summary>
+        public event EventHandler CapturerArmedChanged;
+
+        /// <summary>
+        /// Sets <see cref="IsCapturerArmed"/>. Disarming takes the gestures back into this process's
+        /// hook at once, before the capturer lets them go: while both have one, the hook swallows the
+        /// press first, so no press falls between the two. Arming leaves them in the hook until the
+        /// capturer reports them held.
+        /// </summary>
+        public void SetCapturerArmed(bool armed)
+        {
+            if (_capturerArmed == armed)
+                return;
+
+            _capturerArmed = armed;
+            foreach (var entry in _entries.Where(e => IsCapturerHeld(e.Id)))
+                Rebind(entry);
+            CapturerArmedChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        /// <summary>
+        /// The screenshot gestures the standby capturer holds as system hotkeys right now (Windows,
+        /// its <c>hotkeys</c> event; empty once it is gone). While it is armed, each is left out of
+        /// this process's hook, whose suppression would keep the press from ever reaching the
+        /// capturer, which starts the capture itself. The point is who receives the press: Windows
+        /// lets only that process take the foreground, and the overlay must take it to come up over
+        /// a fullscreen app (CAPTURE_PROTOCOL.md §1.2). A held gesture shows as registered.
+        /// </summary>
+        public void SetHeldByCapturer(IEnumerable<HotkeyGesture> held)
+        {
+            var next = new HashSet<HotkeyGesture>(held ?? Enumerable.Empty<HotkeyGesture>());
+            if (next.SetEquals(_heldByCapturer))
+                return;
+
+            _heldByCapturer = next;
+            foreach (var entry in _entries.Where(e => IsCapturerHeld(e.Id)))
+                Rebind(entry);
+        }
 
         public HotkeyEntry GetEntry(HotkeyId id) => _entries.First(e => e.Id == id);
 
@@ -501,7 +557,13 @@ namespace FlickSnap.UI
             }
 
             foreach (var shortcut in bindable)
-                shortcut.AttachRegistration(_host.RegisterTrigger(shortcut.Gesture, action));
+            {
+                // held by the standby capturer as a system hotkey: hooking it here would swallow it
+                if (IsCapturerHeld(entry.Id) && _capturerArmed && _heldByCapturer.Contains(shortcut.Gesture))
+                    shortcut.SetStatus(true, "");
+                else
+                    shortcut.AttachRegistration(_host.RegisterTrigger(shortcut.Gesture, action));
+            }
         }
 
         private void UpdateLocalShortcutStatus()
