@@ -138,8 +138,8 @@ jobs:
   # step (stage-recorder.sh) assembles a self-contained, relocatable bundle
   # (framework + graphics modules + dep dylibs + plugins), rewrites rpaths to
   # @executable_path, and the Archive step zips it with ditto (symlinks and
-  # modes intact) for upload. release.yml's vpk pack then signs and notarizes
-  # the whole recorder/ tree inside the app bundle (Contents/MacOS/recorder/).
+  # modes intact) for upload. release.yml includes the recorder tree under
+  # Contents/MacOS/recorder/ in the ad-hoc signed app bundle.
   # ---------------------------------------------------------------------------
   macos:
     name: recorder (${{ matrix.rid }})
