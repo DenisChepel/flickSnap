@@ -6,7 +6,7 @@
          app bundle) — the additions are the commented keys below (LSUIElement, NSServices)
          and the *UsageDescription strings. TCC KILLS a
          bundled process that touches the mic or a system-audio tap without them.
-         {{VERSION}} / {{SHORT_VERSION}} are substituted by release.yml before vpk pack. -->
+         {{VERSION}} / {{SHORT_VERSION}} are substituted by release.yml during packaging. -->
     <key>CFBundleName</key>
     <string>flickSnap</string>
     <key>CFBundleIdentifier</key>

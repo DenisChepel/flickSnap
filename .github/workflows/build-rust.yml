@@ -127,9 +127,7 @@ jobs:
 
       # stage/ unpacks into the package directory beside flickSnap: the overlay, the scrolling
       # capture driver, the interop library, LICENSE/NOTICE and flicksnap_ai with its
-      # model NOTICE, DirectML.dll and (Windows) the VC++ runtime it alone imports. release.yml signs them with the rest: vpk's
-      # Trusted Signing pass covers every dll in the pack dir, and the macOS app signing and
-      # notarization cover every Mach-O in the bundle.
+      # model NOTICE, DirectML.dll and (Windows) the VC++ runtime it alone imports.
       - name: Stage rust binaries
         shell: bash
         run: tools/staging/stage-app.sh stage ${{ matrix.rid }} "$OUT" stage

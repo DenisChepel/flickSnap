@@ -39,10 +39,8 @@
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
-    <!-- The macOS icon and entitlements are consumed by vpk pack (release.yml) from the repo
-         tree, not at runtime, so keep them out of the embedded Avalonia resources. -->
+    <!-- The macOS icon is copied into the app bundle by release.yml. -->
     <AvaloniaResource Remove="Assets\flicksnap-default.icns" />
-    <AvaloniaResource Remove="Assets\flickSnap.entitlements" />
   </ItemGroup>
   <!-- FlickSnap.VideoSDK pins SkiaSharp to $(SkiaSharpVersion) (Directory.Build.props) so the
        SDK and Avalonia share one native Skia in this process. NuGet silently unifies to the

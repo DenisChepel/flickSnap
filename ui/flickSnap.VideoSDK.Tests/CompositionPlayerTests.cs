@@ -19,6 +19,9 @@ namespace FlickSnap.VideoSDK.Tests
     // the real demux/decode pipelines. Media tests skip when the FFmpeg natives are absent (same
     // resolver as EncoderTests/RenderJobTests); transport tests on media-less projects run
     // everywhere. All timing assertions are polled with generous deadlines, never sleep-and-hope.
+    // The silent audio device pulls samples on a timer while the assertions poll a live clock.
+    // Keep codec- and GPU-heavy test collections from competing with those callbacks.
+    [Collection<RealTimePlaybackCollection>]
     public class CompositionPlayerTests : IDisposable
     {
         private const int W = 64, H = 64, Fps = 30;

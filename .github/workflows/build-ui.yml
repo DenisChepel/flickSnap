@@ -22,7 +22,7 @@ jobs:
           # macos-15, not the recorder's macos-26: see build-rust.yml.
           - { rid: win-x64, os: windows-latest }
           - { rid: win-arm64, os: windows-latest }
-          - { rid: osx-x64, os: macos-15 }
+          - { rid: osx-x64, os: macos-15-intel }
           - { rid: osx-arm64, os: macos-15 }
     runs-on: ${{ matrix.os }}
     steps:
@@ -61,11 +61,8 @@ jobs:
       # CGWindowListCreateImage, which the SDK headers mark obsoleted=15.0 (compile time only,
       # and still returning images at runtime on 26.6, but Apple has signalled the intent).
       #
-      # vtool cannot re-sign the apphost's ad-hoc signature (it only regenerates linker-signed
-      # ones), so from here until vpk signs with Developer ID in release.yml this binary has an
-      # invalid signature and is SIGKILLed on launch on Apple Silicon. That makes the uploaded
-      # flickSnap-osx-* artifact unrunnable as-is; add `codesign -s - --force` below if that ever
-      # needs to change.
+      # Restore the apphost's local signature after vtool changes it so the CI artifact can run
+      # on Apple Silicon.
       - name: Stamp the macOS SDK version into the apphost
         if: runner.os == 'macOS'
         shell: bash
@@ -77,6 +74,8 @@ jobs:
           # at a window, so fail the build instead.
           vtool -show-build-version publish/flickSnap | grep -qE '^\s*sdk 26\.' \
             || { echo "::error::apphost SDK stamp did not apply"; exit 1; }
+          codesign --force --sign - --timestamp=none publish/flickSnap
+          codesign --verify --strict publish/flickSnap
 
       # The render tool is a separate thin exe over flickSnap.VideoSDK; publishing into the
       # same directory shares the self-contained runtime and SDK assemblies, so the

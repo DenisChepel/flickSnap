@@ -26,18 +26,12 @@ A plain `cargo build` / `cargo test` covers the app crates (the workspace's `def
 stays fast. The recorder stack builds libobs with CMake and only builds when asked (`cargo rec`, see
 below).
 
-### GitHub release signing
+### GitHub releases
 
-The Release workflow publishes the package artifacts from a completed CI run. Set the following
-under **Settings → Secrets and variables → Actions** before dispatching it.
-
-- Windows variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, and
-  `AZURE_SIGNING_CERTIFICATE_PROFILE`.
-- Windows secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` for the
-  Azure federated identity that can sign with that certificate profile.
-- macOS secrets `BUILD_CERTIFICATE_BASE64` and `INSTALLER_CERTIFICATE_BASE64` for the two
-  Developer ID PKCS#12 exports (with empty export passwords), and `APPLE_ID`, `APPLE_PASSWORD`,
-  `APPLE_TEAM`, and `KEYCHAIN_PASSWORD` for notarization and the runner's temporary keychain.
+Run **Release** with the ID of a completed CI run that has the version artifact and all four
+platform packages. Windows ships a Velopack installer with its update channel. macOS ships a
+ZIP containing an ad-hoc signed app and a PKG installer. Download later macOS updates from
+GitHub Releases. SmartScreen or Gatekeeper may prompt when opening the downloads.
 
 `OPENROUTER_KEY` is optional. Release notes use the commit subjects if AI generation is unavailable.
 
@@ -143,7 +137,7 @@ CoreAudio input AudioQueue behind one `MicCapture` abstraction, with every take 
 
 On-device AI — text recognition for the capture overlay, plus the video/audio effects (background matting, speech denoising) — runs in another Rust binary, `flicksnap_ai`: the overlay spawns it per OCR press (`flicksnap_ai ocr`, see `crates/flicksnap_capture/CAPTURE_PROTOCOL.md` §3) and `flickSnap.VideoSDK` spawns it per effect job. It embeds its ONNX models (see `crates/flicksnap_ai/assets/models/README.md`; release packages ship its `NOTICE.txt` of model attributions beside the exe). ONNX Runtime is linked statically by the [ort](https://ort.pyke.io) crate, whose build downloads pyke's prebuilt runtime for the target (first build needs the network; verified against the hashes in `ort-sys`'s `dist.tsv`). Hardware execution providers are on by default per platform — DirectML on Windows (any DX12 GPU, no user-installed runtime; deliberately not CUDA, which would require the user's own CUDA toolkit), CoreML on Apple Silicon — and fall back to the CPU at runtime. One exception, spelled out at `CoreMl::Unsupported` in `crates/flicksnap_ai/src/main.rs`: the 48 kHz speech enhancer stays off CoreML, which miscompiles DPDFNet's recurrent state to the wrong rank and then fails every inference. That is a provider getting a graph wrong rather than a machine lacking one, so there is nothing to detect at registration and nothing to fall back from; DirectML compiles the same model correctly, so it costs Windows nothing. On Windows on Windows `DirectML.dll` must sit beside the exe, where cargo stages it and CI packages it from. On macOS the binary targets macOS 13.4, the minimum of the ONNX Runtime build it links, and its build script links compiler-rt for the runtime's `@available` checks (see `crates/flicksnap_ai/build.rs`). Upstream ONNX Runtime no longer supports macOS x86_64, so the crate is not built on the osx-x64 leg; the app grays the AI effects out on Intel Macs and the overlay reports OCR as unavailable there.
 
-On Windows there is also `flicksnap_shell_ext`, a small COM dll (`IExplorerCommand`) that adds the "Upload with flickSnap" entry to the Windows 11 context menu. It is registered as a *sparse* MSIX package: CI substitutes version/arch into `crates/flicksnap_shell_ext/msix/AppxManifest.template.xml`, packs it with `makeappx` into `flickSnapShellExt.msix` (manifest + logos only — the dll stays outside the package as external content), and release.yml signs the msix with Azure Trusted Signing before Velopack bundles it. At install time the app copies the dll to the install root and registers the msix with `Add-AppxPackage -ExternalLocation` (see `SparsePackageManager`). The installed dll is named for the crate's own version (`flickSnapShellExt_<version>.dll`, e.g. `flickSnapShellExt_1.0.4.dll`, independent of the app version) — **bump the `flicksnap_shell_ext` crate version whenever the extension changes**, so the update lands under a fresh filename that Explorer's lock on the old copy cannot block; unchanged versions are never re-copied. The crate compiles to an empty library on non-Windows so workspace-wide builds still work on macOS.
+On Windows there is also `flicksnap_shell_ext`, a small COM dll (`IExplorerCommand`) that adds the "Upload with flickSnap" entry to the Windows 11 context menu. It is registered as a *sparse* MSIX package: CI substitutes version/arch into `crates/flicksnap_shell_ext/msix/AppxManifest.template.xml`, packs it with `makeappx` into `flickSnapShellExt.msix` (manifest + logos only — the dll stays outside the package as external content), and CI keeps it available for extension testing. GitHub releases exclude the sparse MSIX and its DLL. With a trusted MSIX available, the app copies the DLL to the install root and registers the package with `Add-AppxPackage -ExternalLocation` (see `SparsePackageManager`). The installed dll is named for the crate's own version (`flickSnapShellExt_<version>.dll`, e.g. `flickSnapShellExt_1.0.4.dll`, independent of the app version) — **bump the `flicksnap_shell_ext` crate version whenever the extension changes**, so the update lands under a fresh filename that Explorer's lock on the old copy cannot block; unchanged versions are never re-copied. The crate compiles to an empty library on non-Windows so workspace-wide builds still work on macOS.
 
 ### Global hotkeys (flicksnap_hotkeys)
 
