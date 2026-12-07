@@ -92,8 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15, not the recorder's macos-26: see build-rust.yml.
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
     # Three more Rust crates, the flickSnap Release build and the probe run on top of the previous 60.
     timeout-minutes: 90
@@ -292,11 +291,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-15, not the recorder's macos-26: see build-rust.yml.
           - os: windows-latest
             rid: win-x64
             exe: .exe
-          - os: macos-15
+          - os: macos-26
             rid: osx-arm64
             exe: ""
     runs-on: ${{ matrix.os }}
