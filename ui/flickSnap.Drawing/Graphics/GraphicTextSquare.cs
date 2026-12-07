@@ -73,12 +73,13 @@ namespace FlickSnap.Drawing.Graphics
             get
             {
                 var text = LayoutText;
-                var key = (text, FontName, FontSize, FontStyle, FontWeight, FontStretch);
+                var key = (text, FontName, FontSize, FontStyle, FontWeight, FontStretch, Editing);
                 if (!key.Equals(_naturalWidthKey))
                 {
                     var form = new FormattedText(text, CultureInfo.InvariantCulture,
                         FlowDirection.LeftToRight, BodyTypeface, FontSize, null);
-                    _naturalWidth = Math.Ceiling(form.Width);
+                    // The caret after a space needs the space's advance in the live editor.
+                    _naturalWidth = Math.Ceiling(Editing ? form.WidthIncludingTrailingWhitespace : form.Width);
                     _naturalWidthKey = key;
                 }
                 return _naturalWidth;

@@ -25,8 +25,19 @@ using Xunit;
 namespace FlickSnap.VideoSDK.Tests;
 
 [Collection(HeadlessApp.Collection)]
-public class DrawColorPaletteTests
+public class DrawColorPaletteTests : IDisposable
 {
+    private readonly SettingsRoot _previousSettings = SettingsRoot.Current;
+
+    public DrawColorPaletteTests()
+    {
+        // Other tests can leave a settings instance installed. These UI fixtures never
+        // write to the real profile when a picker closes and records a recent color.
+        SettingsRoot.Current = null;
+    }
+
+    public void Dispose() => SettingsRoot.Current = _previousSettings;
+
     /// <summary>A shape added in the video editor is drawn in the same red as the ink drawn on
     /// screen during the recording, at full strength for its outline and see-through for its fill.</summary>
     [Fact]

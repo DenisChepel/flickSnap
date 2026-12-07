@@ -889,9 +889,8 @@ namespace FlickSnap.VideoSDK.Tests
         // ------------------------------------------------------------------------------- GPU
 
         /// <summary>The render and the preview draw on the GPU, the tests on the CPU: the two must
-        /// agree. Only antialiased edges may differ (the backends rasterize slanted and curved edge
-        /// coverage differently, which no shape code controls), so the bar is a mean over the
-        /// frame: a mismatch in what is drawn would move it by whole percents.</summary>
+        /// agree in solid areas. A one-pixel band around CPU raster edges allows coverage
+        /// differences, with a frame-wide budget that still limits their total.</summary>
         [Theory]
         [InlineData(ShapeKind.Star, 0)]
         [InlineData(ShapeKind.Arrow, 0)]
@@ -915,21 +914,42 @@ namespace FlickSnap.VideoSDK.Tests
 
                 long total = 0;
                 int worst = 0;
-                for (int i = 0; i < cpuPixels.Length; i++)
+                for (int pixel = 0; pixel < cpuPixels.Length; pixel += 4)
                 {
-                    int d = Math.Abs(cpuPixels[i] - gpuPixels[i]);
-                    total += d;
-                    worst = Math.Max(worst, d);
+                    int deviation = 0;
+                    for (int channel = 0; channel < 4; channel++)
+                    {
+                        int d = Math.Abs(cpuPixels[pixel + channel] - gpuPixels[pixel + channel]);
+                        total += d;
+                        deviation = Math.Max(deviation, d);
+                    }
+                    if (deviation > 1)
+                    {
+                        int x = (pixel / 4) % W, y = pixel / (W * 4);
+                        Assert.True(IsRasterEdge(cpuPixels, x, y),
+                            $"{kind} at {rotation}°: deviation {deviation} outside the edge at ({x},{y})");
+                    }
+                    worst = Math.Max(worst, deviation);
                 }
 
                 double mean = total / (double)cpuPixels.Length;
                 var detail = $"{kind} at {rotation}°: mean byte deviation {mean:0.####}, worst {worst}";
-                Assert.True(mean < (rotation == 0 ? 0.05 : 0.5), detail);
+                Assert.True(mean < 0.5, detail);
             }
             finally
             {
                 gpu.Dispose();
             }
+        }
+
+        private static bool IsRasterEdge(byte[] cpuPixels, int x, int y)
+        {
+            var pixel = cpuPixels.AsSpan((y * W + x) * 4, 4);
+            for (int row = Math.Max(0, y - 1); row <= Math.Min(H - 1, y + 1); row++)
+                for (int col = Math.Max(0, x - 1); col <= Math.Min(W - 1, x + 1); col++)
+                    if (!pixel.SequenceEqual(cpuPixels.AsSpan((row * W + col) * 4, 4)))
+                        return true;
+            return false;
         }
     }
 }

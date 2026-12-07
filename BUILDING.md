@@ -26,6 +26,21 @@ A plain `cargo build` / `cargo test` covers the app crates (the workspace's `def
 stays fast. The recorder stack builds libobs with CMake and only builds when asked (`cargo rec`, see
 below).
 
+### GitHub release signing
+
+The Release workflow publishes the package artifacts from a completed CI run. Set the following
+under **Settings → Secrets and variables → Actions** before dispatching it.
+
+- Windows variables `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, and
+  `AZURE_SIGNING_CERTIFICATE_PROFILE`.
+- Windows secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` for the
+  Azure federated identity that can sign with that certificate profile.
+- macOS secrets `BUILD_CERTIFICATE_BASE64` and `INSTALLER_CERTIFICATE_BASE64` for the two
+  Developer ID PKCS#12 exports (with empty export passwords), and `APPLE_ID`, `APPLE_PASSWORD`,
+  `APPLE_TEAM`, and `KEYCHAIN_PASSWORD` for notarization and the runner's temporary keychain.
+
+`OPENROUTER_KEY` is optional. Release notes use the commit subjects if AI generation is unavailable.
+
 ### Editors
 
 rust-analyzer checks and runs build scripts with `--workspace` by default, which includes the

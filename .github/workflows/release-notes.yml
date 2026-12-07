@@ -25,7 +25,7 @@ on:
         default: ""
     secrets:
       OPENROUTER_KEY:
-        required: true
+        required: false
   workflow_dispatch:
     inputs:
       from_sha:
@@ -91,17 +91,33 @@ jobs:
           git checkout --detach --force "$TO"
           cp "$RUNNER_TEMP/commits.txt" commits.txt
 
+      - name: Check for an OpenRouter key
+        id: openrouter
+        env:
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+        run: |
+          if [ -n "$OPENROUTER_KEY" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Install Node
+        id: node
+        if: steps.openrouter.outputs.enabled == 'true'
+        continue-on-error: true
         uses: actions/setup-node@v6
         with:
           node-version: 22
 
       - name: Install Codex
+        id: codex
+        if: steps.node.outcome == 'success'
+        continue-on-error: true
         run: npm install -g @openai/codex@latest
 
       # Codex talks to OpenRouter as a custom provider; env_key names the variable it reads
       # the key from, so no codex login step is needed.
       - name: Configure Codex for OpenRouter
+        id: configure
+        if: steps.codex.outcome == 'success'
+        continue-on-error: true
         run: |
           mkdir -p ~/.codex
           cat > ~/.codex/config.toml <<'EOF'
@@ -120,6 +136,9 @@ jobs:
       # The runner is ephemeral and the agent only reads this repository, so the sandbox
       # buys nothing here and blocks the gh api calls the prompt asks for.
       - name: Generate notes
+        id: generate
+        if: steps.configure.outcome == 'success'
+        continue-on-error: true
         env:
           OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
         run: |
@@ -137,26 +156,33 @@ jobs:
             "$(cat prompt.txt)"
 
       - name: Validate notes
+        env:
+          GENERATED: ${{ steps.generate.outcome == 'success' }}
         run: |
           # The prompt asks for release-notes.md; the final assistant message is the fallback
           # for a run that answered inline instead of writing the file.
-          if [ ! -s release-notes.md ] && [ -s last-message.txt ]; then
+          if [ "$GENERATED" = "true" ] && [ ! -s release-notes.md ] && [ -s last-message.txt ]; then
             echo "::warning::Agent did not write release-notes.md, falling back to its final message."
             cp last-message.txt release-notes.md
           fi
-          if [ ! -s release-notes.md ]; then
-            echo "::error::No release notes were produced."
-            exit 1
-          fi
           # A whole-document code fence is the one formatting slip worth repairing here.
-          FIRST=$(head -1 release-notes.md)
-          case "$FIRST" in
-            '```'*)
-              sed -i '1d' release-notes.md
-              [ "$(tail -1 release-notes.md)" = '```' ] && sed -i '$d' release-notes.md
-              ;;
-          esac
-
+          if [ "$GENERATED" = "true" ] && [ -s release-notes.md ]; then
+            FIRST=$(head -1 release-notes.md)
+            case "$FIRST" in
+              '```'*)
+                sed -i '1d' release-notes.md
+                if [ "$(tail -1 release-notes.md)" = '```' ]; then sed -i '$d' release-notes.md; fi
+                ;;
+            esac
+          fi
+          if [ "$GENERATED" != "true" ] || [ ! -s release-notes.md ] || ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::warning::AI release notes unavailable. Using commit subjects."
+            {
+              echo "## Changes"
+              echo
+              git log --reverse --no-merges --format='- %s' "$COMMIT_RANGE"
+            } > release-notes.md
+          fi
           {
             echo "### Release notes for \`$COMMIT_RANGE\` ($COMMIT_COUNT commits)"
             echo

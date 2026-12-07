@@ -17,12 +17,17 @@ using Xunit;
 
 namespace FlickSnap.VideoSDK.Tests
 {
+    [CollectionDefinition(DisableParallelization = true)]
+    public sealed class RealTimePlaybackCollection;
+
     /// <summary>
     /// The preview playing one recording twice, through the real demux and decode pipelines: a span
     /// repeated on a row, and two clips showing different moments at once. Every frame of the
     /// fixture is told apart by its pts, and by its gray where pixels are compared. Skips when the
     /// FFmpeg natives are absent. Timing assertions poll with generous deadlines.
     /// </summary>
+    // These tests sample a live clock while workers decode frames on background threads.
+    [Collection<RealTimePlaybackCollection>]
     public class SameSourcePlayerTests : IDisposable
     {
         private const int W = 64, H = 64, Fps = 30;

@@ -181,9 +181,9 @@ namespace FlickSnap.UI
             AddKeyBinding(drawingCanvas.CommandZoomOut, Key.OemMinus);
             AddKeyBinding(drawingCanvas.CommandZoomOut, Key.Subtract);
             AddKeyBinding(CommandSave, Key.S);
-            AddKeyBinding(CommandCopy, Key.C);
-            AddKeyBinding(CommandCut, Key.X);
-            AddKeyBinding(CommandPaste, Key.V);
+            AddClipboardKeyBinding(CommandCopy, Key.C);
+            AddClipboardKeyBinding(CommandCut, Key.X);
+            AddClipboardKeyBinding(CommandPaste, Key.V);
             AddKeyBinding(CommandUpload, Key.U);
 
             AddHandler(KeyDownEvent, OnTunnelKeyDown, RoutingStrategies.Tunnel);
@@ -607,6 +607,11 @@ namespace FlickSnap.UI
 
             if (OperatingSystem.IsMacOS())
                 KeyBindings.Add(MakeKeyBinding(command, new KeyGesture(key, KeyModifiers.Meta), parameter));
+        }
+
+        private void AddClipboardKeyBinding(RelayCommand command, Key key)
+        {
+            AddKeyBinding(new GatedKeyCommand(command, () => FocusManager?.GetFocusedElement() is not TextBox), key);
         }
 
         private static KeyBinding MakeKeyBinding(System.Windows.Input.ICommand command, KeyGesture gesture, object parameter)

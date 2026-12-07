@@ -201,8 +201,8 @@ namespace FlickSnap.VideoSDK.Tests
         /// What the user sees: a 3 px red stroke on white (Draw on Screen ink) goes through two 4:2:0
         /// generations, the recording and the render. Box chroma down and point chroma up keep the
         /// stroke's middle exactly red and its surroundings exactly white, across or along the
-        /// rows; only the pixel that shares a chroma block with the page is a mix, which 4:2:0
-        /// cannot avoid. The old settings (swscale's defaults: BT.601 both ways, bilinear, the
+        /// rows. The block shared by the stroke and the page holds a mix, which 4:2:0 cannot avoid.
+        /// The old settings (swscale's defaults: BT.601 both ways, bilinear, the
         /// unscaled shortcut) are kept here as the yardstick.
         /// </summary>
         [Theory]
@@ -234,28 +234,27 @@ namespace FlickSnap.VideoSDK.Tests
                     before = DecodeLegacy(nv12);
             }
 
-            int At(int across) => vertical ? ((h / 2) * w + across) * 4 : (across * w + w / 2) * 4;
-            string Px(byte[] px, int across) { int i = At(across); return $"({px[i + 2]},{px[i + 1]},{px[i]})"; }
-
             long errorNow = Error(source, now), errorBefore = Error(source, before);
-            Assert.True(errorNow * 3 < errorBefore,
+            // The legacy shortcut differs between swscale builds. Check that the conversion
+            // improves on it here and verify every pixel whose chroma block has a single color.
+            Assert.True(errorNow < errorBefore,
                 $"the picture is off by {errorNow} in total now, {errorBefore} with the old settings");
 
-            // the stroke's middle and its far edge are still the ink, not pink or brown
-            foreach (int across in new[] { first + 1, first + 2 })
-            {
-                int i = At(across);
-                Assert.True(now[i + 2] >= 225 && now[i + 1] <= 5 && now[i] <= 5,
-                    $"pixel {across} of the stroke came out {Px(now, across)} (the old settings: {Px(before, across)})");
-            }
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int across = vertical ? x : y;
+                    if (across == first - 1 || across == first)
+                        continue; // the only chroma block shared by the white page and the stroke
 
-            // a pixel clear of the stroke's chroma blocks is the page again
-            foreach (int across in new[] { first - 3, first + width + 1 })
-            {
-                int i = At(across);
-                Assert.True(now[i] >= 253 && now[i + 1] >= 253 && now[i + 2] >= 253,
-                    $"pixel {across}, beside the stroke, came out {Px(now, across)}");
-            }
+                    int i = (y * w + x) * 4;
+                    bool ink = across >= first && across < first + width;
+                    int tolerance = ink ? 5 : 2;
+                    Assert.True(Math.Abs(now[i] - source[i]) <= tolerance &&
+                                Math.Abs(now[i + 1] - source[i + 1]) <= tolerance &&
+                                Math.Abs(now[i + 2] - source[i + 2]) <= tolerance,
+                        $"pixel ({x},{y}) came out ({now[i + 2]},{now[i + 1]},{now[i]})");
+                }
         }
 
         /// <summary>

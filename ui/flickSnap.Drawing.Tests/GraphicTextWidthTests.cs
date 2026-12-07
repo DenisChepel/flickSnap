@@ -2,9 +2,13 @@ using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FlickSnap.Config;
 using FlickSnap.Drawing.Graphics;
 using Xunit;
@@ -13,6 +17,46 @@ namespace FlickSnap.Drawing.Tests;
 
 public class GraphicTextWidthTests
 {
+    [AvaloniaFact]
+    public void Automatic_text_box_keeps_the_caret_on_the_line_after_a_space()
+    {
+        SettingsRoot.Current ??= new SettingsRoot();
+        var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
+        var window = new Window { Width = 1200, Height = 600, Content = canvas };
+        window.Show();
+        try
+        {
+            var box = new GraphicTextSquare(canvas, new Point(20, 20)) { Body = "Short" };
+            canvas.GraphicsList.Add(box);
+            canvas.ToolText.CreateTextBox(box, canvas);
+            Dispatcher.UIThread.RunJobs();
+            var editor = Assert.Single(canvas.Children.OfType<TextBox>());
+            var presenter = Assert.Single(editor.GetVisualDescendants().OfType<TextPresenter>());
+
+            editor.SelectionStart = editor.SelectionEnd = editor.CaretIndex = editor.Text.Length;
+            var lineTop = presenter.TextLayout.HitTestTextPosition(editor.CaretIndex).Y;
+            window.KeyTextInput(" ");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Short ", editor.Text);
+            Assert.Equal(lineTop, presenter.TextLayout.HitTestTextPosition(editor.CaretIndex).Y);
+            Assert.True(presenter.TextLayout.WidthIncludingTrailingWhitespace <= editor.Bounds.Width);
+
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Shift);
+            window.KeyTextInput("Another line");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, presenter.TextLayout.TextLines.Count);
+
+            editor.Text = string.Join(' ', Enumerable.Repeat("text wraps at a word boundary", 80));
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(presenter.TextLayout.TextLines.Count > 2);
+            Assert.InRange(editor.Bounds.Width, 1, GraphicText.DefaultBoxWidth - box.Padding * 2);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public void Pasted_text_wraps_at_the_default_width_in_edit_mode_and_after_commit()
     {

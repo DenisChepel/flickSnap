@@ -303,8 +303,14 @@ fn read_request() -> anyhow::Result<OcrRequest> {
 /// A CPU-only session over an embedded model. Plain `Session::builder`, not
 /// `ep_session_builder()` — see the module docs for why OCR stays off the
 /// hardware providers.
-fn cpu_session(model: &'static [u8]) -> ort::Result<Session> {
-    Session::builder(crate::ort_environment()?)?.commit_from_memory(model)
+fn cpu_session(model: &'static [u8], disable_kleidiai: bool) -> ort::Result<Session> {
+    let builder = Session::builder(crate::ort_environment()?)?;
+    let mut builder = if disable_kleidiai {
+        builder.with_config_entry("mlas.disable_kleidiai", "1")?
+    } else {
+        builder
+    };
+    builder.commit_from_memory(model)
 }
 
 /// The detector, created on first use. `Option` caches a failed init too — a
@@ -318,7 +324,7 @@ fn detector() -> Option<&'static Mutex<Session>> {
     static DET: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
     DET.get_or_init(|| {
         let t = Instant::now();
-        match cpu_session(DET_MODEL) {
+        match cpu_session(DET_MODEL, false) {
             Ok(session) => {
                 log::info!("OCR detector init {:?}", t.elapsed());
                 Some(Mutex::new(session))
@@ -359,7 +365,10 @@ impl Recognizer {
             RecModel::Eslav => (ESLAV_REC_MODEL, ESLAV_CHARSET, "East Slavic"),
         };
         let t = Instant::now();
-        match cpu_session(model) {
+        // The East Slavic fixtures lose Cyrillic on Apple Silicon. Use the standard MLAS
+        // kernels for this model there, bypassing the Arm KleidiAI CPU path (ORT #31569).
+        let disable_kleidiai = cfg!(all(target_os = "macos", target_arch = "aarch64")) && which == RecModel::Eslav;
+        match cpu_session(model, disable_kleidiai) {
             Ok(session) => {
                 log::info!("OCR {name} recognizer init {:?}", t.elapsed());
                 Some(Self {
