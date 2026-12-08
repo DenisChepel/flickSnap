@@ -371,7 +371,18 @@ impl Recognizer {
         // Keep the East Slavic recognizer on the portable graph and CPU kernels on
         // Apple Silicon. Disabling only the KleidiAI kernels did not restore Cyrillic.
         let portable = cfg!(all(target_os = "macos", target_arch = "aarch64")) && which == RecModel::Eslav;
-        match cpu_session(model, portable) {
+        #[cfg(test)]
+        let session = match (which, std::env::var("FLICKSNAP_OCR_DIAGNOSTIC_ENGINE").as_deref()) {
+            (RecModel::Eslav, Ok("reference")) => reference_session(model),
+            #[cfg(target_os = "macos")]
+            (RecModel::Eslav, Ok("coreml")) => crate::ep_session_builder(crate::CoreMl::Allowed)
+                .map_err(|error| ort::Error::new(error.to_string()))
+                .and_then(|mut builder| builder.commit_from_memory(model)),
+            _ => cpu_session(model, portable),
+        };
+        #[cfg(not(test))]
+        let session = cpu_session(model, portable);
+        match session {
             Ok(session) => {
                 log::info!("OCR {name} recognizer init {:?}", t.elapsed());
                 Some(Self {
@@ -385,6 +396,18 @@ impl Recognizer {
             }
         }
     }
+}
+
+#[cfg(test)]
+fn reference_session(model: &'static [u8]) -> ort::Result<Session> {
+    Session::builder(crate::ort_environment()?)?
+        .with_optimization_level(GraphOptimizationLevel::Disable)?
+        .with_config_entry("mlas.disable_kleidiai", "1")?
+        .with_prepacking(false)?
+        .with_memory_pattern(false)?
+        .with_intra_threads(1)?
+        .with_deterministic_compute(true)?
+        .commit_from_memory(model)
 }
 
 /// PaddleOCR's CTC label layout: `[blank] + dictionary lines + [space]`.
@@ -2277,6 +2300,19 @@ mod tests {
                 Ok(readings) => eprintln!("        eslav tight {:.3} {}", readings[0].confidence(), readings[0].text()),
                 Err(error) => eprintln!("        eslav tight inference failed: {error:#}"),
             }
+        }
+        if std::path::Path::new(&path)
+            .file_name()
+            .is_some_and(|name| name == "single-glyph.png")
+        {
+            let fixed = img.crop_for_rec(&DetBox {
+                left: 11,
+                top: 18,
+                width: 21,
+                height: 26,
+            });
+            let fixed = infer_batch(&mut eslav_rec, &[&fixed]).expect("fixed glyph inference");
+            eprintln!("eslav fixed crop {:.3} {}", fixed[0].confidence(), fixed[0].text());
         }
     }
 

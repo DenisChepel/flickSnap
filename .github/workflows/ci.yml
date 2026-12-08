@@ -139,6 +139,15 @@ jobs:
               cargo test -p flicksnap_ai ocr::tests::env_compare_recognizers -- --exact --nocapture
             echo "::endgroup::"
           done
+          for engine in reference coreml; do
+            echo "::group::OCR alternative engine: $engine"
+            FLICKSNAP_OCR_DIAGNOSTIC_ENGINE="$engine" \
+              cargo test -p flicksnap_ai ocr::tests:: -- --test-threads=1 || true
+            FLICKSNAP_OCR_DIAGNOSTIC_ENGINE="$engine" \
+              FLICKSNAP_OCR_BENCH_IMAGE="$PWD/crates/flicksnap_ai/tests/fixtures/ocr/single-glyph.png" \
+              cargo test -p flicksnap_ai ocr::tests::env_compare_recognizers -- --exact --nocapture || true
+            echo "::endgroup::"
+          done
         shell: bash
 
       # App crates only. The recorder crates build libobs from their build scripts, so they
