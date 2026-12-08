@@ -124,10 +124,15 @@ public class InlineTextTests
             Assert.Equal(new TextStyleRun(7, 6, new TextStyle(InlineTextStyle.Italic, InlineTextStyle.Italic)),
                 text.InlineStyles[1]);
 
-            window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+            var isMac = System.OperatingSystem.IsMacOS();
+            var primary = isMac ? RawInputModifiers.Meta : RawInputModifiers.Control;
+            window.KeyPressQwerty(PhysicalKey.Z, primary);
             Assert.Equal("one two", text.Body);
             Assert.Single(text.InlineStyles);
-            window.KeyPressQwerty(PhysicalKey.Y, RawInputModifiers.Control);
+            if (isMac)
+                window.KeyPressQwerty(PhysicalKey.Z, primary | RawInputModifiers.Shift);
+            else
+                window.KeyPressQwerty(PhysicalKey.Y, primary);
             Assert.Equal("one two three", text.Body);
             Assert.Equal(2, text.InlineStyles.Length);
 

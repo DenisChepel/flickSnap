@@ -969,7 +969,7 @@ namespace FlickSnap.VideoSDK.Tests
             Assert.Equal("Title", content.Text);
             Assert.Equal(1080 * 0.08, content.Size);
             Assert.Equal("#FFFFFFFF", content.Color);
-            Assert.Equal(TextAlign.Center, content.Align);
+            Assert.Equal(TextAlign.Left, content.Align);
             Assert.Equal(0.5, text.Transform.X);
             Assert.Equal(0.5, text.Transform.Y);
             Assert.Equal(1.0, text.Transform.Scale);

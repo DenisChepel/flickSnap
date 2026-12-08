@@ -57,7 +57,8 @@ public class TextSquareTests
             data.Add(DataTransferItem.Create(DataFormat.CreateBytesPlatformFormat("text/html"),
                 Encoding.UTF8.GetBytes("<b>Bold</b> <i>italic</i> <u>under</u>")));
             await window.Clipboard.SetDataAsync(data);
-            window.KeyPressQwerty(PhysicalKey.V, primary);
+            // Avalonia Headless uses Ctrl for its built-in clipboard gestures on every host.
+            window.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.Control);
             Dispatcher.UIThread.RunJobs();
             var caption = (TextContent)session.SoleSelectedItem.Content;
             Assert.Equal("Bold italic under", caption.Text);
@@ -76,7 +77,7 @@ public class TextSquareTests
             window.MouseUp(point, MouseButton.Left);
             Assert.True(editor.IsFocused);
             Assert.Equal(CaptionStyle.Bold | CaptionStyle.Underline, caption.InlineStyles[0].Style);
-            window.KeyPressQwerty(PhysicalKey.C, primary);
+            window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.Control);
             Dispatcher.UIThread.RunJobs();
             var (copiedText, styles) = await FlickSnap.Drawing.Tools.InlineTextClipboard.ReadAsync(window.Clipboard);
             Assert.Equal("Bold", copiedText);

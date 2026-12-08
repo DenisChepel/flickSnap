@@ -73,7 +73,8 @@ public class ClipboardTextStylesTests
             Assert.Equal(withHtml ? InlineTextStyle.Underline : InlineTextStyle.None, styles[9].Value);
             Assert.Equal(10, editor.CaretIndex);
 
-            window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+            var undoModifier = System.OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+            window.KeyPressQwerty(PhysicalKey.Z, undoModifier);
             Assert.Equal(initial, graphic.Body);
             Assert.Null(graphic.InlineStyles);
             await window.Clipboard.ClearAsync().ConfigureAwait(true);
