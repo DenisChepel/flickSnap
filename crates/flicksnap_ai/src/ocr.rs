@@ -2258,18 +2258,25 @@ mod tests {
             .iter()
             .map(|b| (b.top as i32, b.left as i32, b.height))
             .collect();
-        let crops: Vec<RgbaImage> = reading_order(&keys)
-            .into_iter()
-            .map(|i| img.crop_for_rec(&boxes[i].expand(BOX_BORDER, w, h)))
+        let order = reading_order(&keys);
+        let crops: Vec<RgbaImage> = order
+            .iter()
+            .map(|&i| img.crop_for_rec(&boxes[i].expand(BOX_BORDER, w, h)))
             .collect();
         let refs: Vec<&RgbaImage> = crops.iter().collect();
-        let eslav = recognize_crops(&mut Recognizer::load(RecModel::Eslav).expect("eslav"), &refs);
+        let mut eslav_rec = Recognizer::load(RecModel::Eslav).expect("eslav");
+        let eslav = recognize_crops(&mut eslav_rec, &refs);
         let small = recognize_crops(&mut Recognizer::load(RecModel::Small).expect("small"), &refs);
-        for (e, s) in eslav.iter().zip(&small) {
+        for (&i, (e, s)) in order.iter().zip(eslav.iter().zip(&small)) {
             let (e, s) = (e.clone().unwrap_or_default(), s.clone().unwrap_or_default());
             let (et, ec, st, sc) = (e.text(), e.confidence(), s.text(), s.confidence());
             let route = if is_cyrillic_line(&et) { "eslav" } else { "small" };
-            eprintln!("[{route}] eslav {ec:.3} {et}\n        small {sc:.3} {st}");
+            eprintln!("[{route}] {:?} eslav {ec:.3} {et}\n        small {sc:.3} {st}", boxes[i]);
+            let tight = img.crop_for_rec(&boxes[i]);
+            match infer_batch(&mut eslav_rec, &[&tight]) {
+                Ok(readings) => eprintln!("        eslav tight {:.3} {}", readings[0].confidence(), readings[0].text()),
+                Err(error) => eprintln!("        eslav tight inference failed: {error:#}"),
+            }
         }
     }
 

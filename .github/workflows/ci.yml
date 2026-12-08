@@ -124,9 +124,21 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: "Rust gate: AI lint and tests"
+        id: ai
         run: |
           cargo clippy -p flicksnap_ai --all-targets -- -D warnings
           cargo test -p flicksnap_ai
+        shell: bash
+
+      - name: Diagnose OCR inference on macOS
+        if: failure() && runner.os == 'macOS' && steps.ai.outcome == 'failure'
+        run: |
+          for fixture in single-glyph mixed; do
+            echo "::group::OCR recognizers on $fixture"
+            FLICKSNAP_OCR_BENCH_IMAGE="$PWD/crates/flicksnap_ai/tests/fixtures/ocr/$fixture.png" \
+              cargo test -p flicksnap_ai ocr::tests::env_compare_recognizers -- --exact --nocapture
+            echo "::endgroup::"
+          done
         shell: bash
 
       # App crates only. The recorder crates build libobs from their build scripts, so they
