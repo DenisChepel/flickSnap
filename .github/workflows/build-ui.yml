@@ -22,7 +22,9 @@ jobs:
           - { rid: win-x64, os: windows-latest }
           - { rid: win-arm64, os: windows-latest }
           - { rid: osx-x64, os: macos-15-intel }
-          - { rid: osx-arm64, os: macos-26 }
+          # .NET can publish either RID on Intel, and vtool and codesign operate on the
+          # target Mach-O without executing it. Reserve arm64 runners for native tests and builds.
+          - { rid: osx-arm64, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout

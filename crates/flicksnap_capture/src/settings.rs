@@ -558,25 +558,28 @@ mod tests {
         use flicksnap_hotkeys::{Gesture, Key, Modifiers};
 
         let standby = ["flicksnap_capture", "--standby", "--session-root", "C:\\sessions"];
-        assert!(CliArgs::parse_from(standby)
+        assert!(CliArgs::try_parse_from(standby)
+            .expect("standby without capture hotkeys")
             .capture_hotkeys()
             .is_empty());
-        let args = CliArgs::parse_from(standby.into_iter().chain([
+        // Use keys shared by Windows and macOS: PrintScreen is unavailable on macOS.
+        let args = CliArgs::try_parse_from(standby.into_iter().chain([
             "--window-hotkey",
             "PageUp",
             "--region-hotkey",
             "PageUp",
             "--region-hotkey",
-            "Control+PrintScreen",
+            "Control+PageUp",
             "--screen-hotkey",
-            "Alt+PrintScreen",
-        ]));
+            "Alt+PageUp",
+        ]))
+        .expect("valid standby capture hotkeys");
         assert_eq!(
             args.capture_hotkeys(),
             [
                 (Gesture::new(Key::PageUp, Modifiers::NONE), CaptureMode::Region),
-                (Gesture::new(Key::PrintScreen, Modifiers::CONTROL), CaptureMode::Region),
-                (Gesture::new(Key::PrintScreen, Modifiers::ALT), CaptureMode::Screen),
+                (Gesture::new(Key::PageUp, Modifiers::CONTROL), CaptureMode::Region),
+                (Gesture::new(Key::PageUp, Modifiers::ALT), CaptureMode::Screen),
             ]
         );
         for bad in ["None", "Control+LeftCtrl", "Control+Nope"] {
