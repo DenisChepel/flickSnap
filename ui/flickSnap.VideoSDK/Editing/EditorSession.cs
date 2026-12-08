@@ -1375,7 +1375,7 @@ namespace FlickSnap.VideoSDK.Editing
 
         // -------------------------------------------------------------------------- add / import
 
-        /// <summary>Adds a text card with the editor defaults — "Title", white, centered, sized
+        /// <summary>Adds a text card with the editor defaults — "Title", white, left-aligned, sized
         /// against the canvas (8% of its height) — on the topmost video row with that span free
         /// (a fresh row when none is). Returns the live item, or null when the add was rolled
         /// back.</summary>
@@ -1404,7 +1404,7 @@ namespace FlickSnap.VideoSDK.Editing
                         Size = p.Output.HeightPx * (square ? 0.045 : 0.08),
                         Square = square ? new TextSquareStyle() : null,
                         Color = "#FFFFFFFF",
-                        Align = TextAlign.Center,
+                        Align = TextAlign.Left,
                     },
                 };
                 p.Items.Add(created);

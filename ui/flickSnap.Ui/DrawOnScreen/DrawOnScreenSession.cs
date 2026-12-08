@@ -367,6 +367,34 @@ namespace FlickSnap.UI.DrawOnScreen
             Apply(next);
         }
 
+        internal void ToggleToolbarVisibility()
+        {
+            if (_closing || _toolbar is not { } toolbar || ScreenCapturePage.IsCaptureOverlayOpen)
+                return;
+
+            if (toolbar.IsVisible)
+            {
+                var toolbarHadKeyboard = WindowNativeExtensions.IsForeground(toolbar) || toolbar.HasPaletteKeyboard;
+                toolbar.ActiveEyedropper?.Stop();
+                toolbar.ClosePalette();
+                toolbar.Hide();
+                if (toolbarHadKeyboard)
+                    TakeKeyboard();
+                return;
+            }
+
+            var position = toolbar.Position;
+            var screen = DesktopScreens.FromPoint(toolbar, position) ?? DesktopScreens.Primary(toolbar);
+            if (screen != null)
+                toolbar.ShowAtTopOf(screen.WorkingArea, position);
+            else
+                toolbar.Show();
+
+            KeepToolbarOnTop();
+            if (!HasKeyboard)
+                TakeKeyboard();
+        }
+
 
         public void ToggleGrid()
         {
@@ -911,7 +939,7 @@ namespace FlickSnap.UI.DrawOnScreen
 
         private void RaiseToolbar()
         {
-            if (!_closing && !ScreenCapturePage.IsCaptureOverlayOpen)
+            if (!_closing && _toolbar is { IsVisible: true } && !ScreenCapturePage.IsCaptureOverlayOpen)
                 WindowNativeExtensions.RaiseTopmostNoActivate(_toolbar);
         }
 
@@ -1031,7 +1059,7 @@ namespace FlickSnap.UI.DrawOnScreen
                 overlay.Window.Activate();
                 RaiseToolbar();
             }
-            else if (overlay.Window.IsActive)
+            else if (overlay.Window.IsActive && _toolbar is { IsVisible: true })
             {
                 _toolbar?.Activate();
             }
@@ -1060,12 +1088,21 @@ namespace FlickSnap.UI.DrawOnScreen
             if (_closing || ScreenCapturePage.IsCaptureOverlayOpen)
                 return;
 
-            var target = _toolbar?.KeyboardTarget;
+            var target = _toolbar is { IsVisible: true } toolbar
+                ? toolbar.KeyboardTarget : GetCanvasKeyboardTarget();
             if (target == null)
                 return;
 
             WindowNativeExtensions.ForceForeground(target);
             target.Activate();
+        }
+
+        private DrawOnScreenWindow GetCanvasKeyboardTarget()
+        {
+            var overlay = CursorPosition.TryGet(out var cursor)
+                ? _overlays.FirstOrDefault(o => o.Window.Screen.Bounds.Contains(cursor))
+                : null;
+            return (overlay ?? _overlays.FirstOrDefault())?.Window;
         }
 
         /// <summary>Remember who had the keyboard before the picker took it.
@@ -1133,7 +1170,8 @@ namespace FlickSnap.UI.DrawOnScreen
 
             _canvasHotkeys.Reset();
             SetPanKey(false);
-            if (OperatingSystem.IsWindows() && !State.Hidden && !ScreenCapturePage.IsCaptureActive)
+            if (OperatingSystem.IsWindows() && !State.Hidden && _toolbar is { IsVisible: true }
+                && !ScreenCapturePage.IsCaptureActive)
                 TakeKeyboard();
         }
 

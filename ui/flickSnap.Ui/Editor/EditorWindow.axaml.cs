@@ -24,6 +24,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using FlickSnap.Config;
@@ -33,6 +34,7 @@ using FlickSnap.PlatformUtil;
 using FlickSnap.Localization;
 using FlickSnap.UI.Config;
 using FlickSnap.UI.Controls;
+using FlickSnap.UI.DrawOnScreen;
 using FlickSnap.UI.Helpers;
 using FlickSnap.UI.VideoEditor;
 using FlickSnap.Util;
@@ -50,6 +52,8 @@ namespace FlickSnap.UI
         private SessionInfo _session;
         private int _nudgeRepeatCount;
         private ScreenRect _normalBounds; // tracked manually while WindowState == Normal (decision table #55)
+        private DesktopScreen _startupScreen;
+        private bool _centerStartupWindow;
         private readonly HashSet<Key> _pressedKeys = new HashSet<Key>(); // repeat tracker (decision table #37)
 
         // the swatch that opened the mini color picker, so closing the popup puts keyboard focus
@@ -159,7 +163,7 @@ namespace FlickSnap.UI
             // Modifier-carrying command gestures become Window.KeyBindings (§2.4). Bare gestures
             // (Escape/Delete/Home/End and the tool letters) are routed exclusively by the tunnel
             // KeyDown handler below — RelayCommand.CreateKeyBinding returns null for those.
-            AddCommandKeyBinding(drawingCanvas.CommandSelectAll);
+            AddCanvasEditingKeyBinding(drawingCanvas.CommandSelectAll, Key.A);
             AddCommandKeyBinding(drawingCanvas.CommandUnselectAll);
             AddCommandKeyBinding(drawingCanvas.CommandDelete);
             AddCommandKeyBinding(drawingCanvas.CommandMoveToFront);
@@ -181,9 +185,9 @@ namespace FlickSnap.UI
             AddKeyBinding(drawingCanvas.CommandZoomOut, Key.OemMinus);
             AddKeyBinding(drawingCanvas.CommandZoomOut, Key.Subtract);
             AddKeyBinding(CommandSave, Key.S);
-            AddClipboardKeyBinding(CommandCopy, Key.C);
-            AddClipboardKeyBinding(CommandCut, Key.X);
-            AddClipboardKeyBinding(CommandPaste, Key.V);
+            AddCanvasEditingKeyBinding(CommandCopy, Key.C);
+            AddCanvasEditingKeyBinding(CommandCut, Key.X);
+            AddCanvasEditingKeyBinding(CommandPaste, Key.V);
             AddKeyBinding(CommandUpload, Key.U);
 
             AddHandler(KeyDownEvent, OnTunnelKeyDown, RoutingStrategies.Tunnel);
@@ -375,6 +379,7 @@ namespace FlickSnap.UI
 
         private void EditorWindow_Opened(object sender, EventArgs e)
         {
+            FitStartupFrame();
             TrackNormalBounds();
             UpdateSessionInfo();
 
@@ -457,8 +462,6 @@ namespace FlickSnap.UI
             }
 
             bool isExistingSession = session?.OpenEditor is { IsVideoEditor: false, RestorePosition: not null };
-            bool canPlaceExactly = session?.OriginalBounds?.IsEmpty() == false;
-
             if (session == null)
                 session = SessionManager.Current.CreateNewSession();
 
@@ -468,8 +471,17 @@ namespace FlickSnap.UI
                 // this session was not closed properly, restore it to its previous location
                 var restore = session.OpenEditor.RestorePosition;
                 wnd.ShowActivated = false;
-                wnd.WindowStartupLocation = WindowStartupLocation.Manual;
-                wnd.SetWindowRect(new PixelRect(restore.X, restore.Y, restore.Width, restore.Height));
+                var previous = new PixelRect(restore.X, restore.Y, restore.Width, restore.Height);
+                var previousScreen = DesktopScreens.FromRect(wnd, previous);
+                var screen = previousScreen ?? DesktopScreens.Primary(wnd);
+                if (screen != null)
+                {
+                    // The saved client size is in backing pixels even on macOS, where window
+                    // positions and monitor working areas use desktop points.
+                    var scale = screen.Scaling;
+                    wnd.PlaceStartupWindow(screen, new Size(previous.Width / scale, previous.Height / scale),
+                        previousScreen != null ? previous.Position : null);
+                }
 
                 if (session.OpenEditor.IsMaximized)
                     wnd.WindowState = WindowState.Maximized;
@@ -477,68 +489,24 @@ namespace FlickSnap.UI
                     wnd.WindowState = WindowState.Minimized;
 
                 wnd.Show();
-            } else if (canPlaceExactly) {
-                // this is a brand new session. we'll show it on top of the captured area.
-                // (practical subset per §3 #55: no border compensation, constant padding only)
-                var origRect = session.OriginalBounds;
-                var origPx = new PixelRect(origRect.X, origRect.Y, origRect.Width, origRect.Height);
-                var screen = DesktopScreens.FromRect(wnd, origPx) ?? DesktopScreens.Primary(wnd);
-                var workArea = screen?.WorkingArea ?? origPx;
-                var scaling = screen?.Scaling ?? 1.0;
-
-                var padding = SettingsRoot.Current.Editor.StartupPadding;
-
-                // measure the page to see if any of the tool bars wrap. the window has not been
-                // shown yet so this is best-effort; fall back to the default 30px bar sizes.
-                var logicalImageSize = new Size(origRect.Width / scaling, origRect.Height / scaling);
-                var requiredSize = new Size(logicalImageSize.Width + 30 + padding, logicalImageSize.Height + 30 + padding);
-
-                double toolBarWidth = 30, propBarHeight = 30;
-                try {
-                    wnd.rootGrid.Measure(requiredSize);
-                    if (wnd.ToolBar.DesiredSize.Width > 0)
-                        toolBarWidth = wnd.ToolBar.DesiredSize.Width;
-                    if (wnd.PropertiesBar.DesiredSize.Height > 0)
-                        propBarHeight = wnd.PropertiesBar.DesiredSize.Height;
-                } catch {; }
-
-                int ToScreenWH(double logical) => (int) Math.Round(logical * scaling);
-
-                var rect = new PixelRect(
-                    origPx.X - ToScreenWH(toolBarWidth) - padding,
-                    origPx.Y - ToScreenWH(propBarHeight) - padding,
-                    origPx.Width + ToScreenWH(toolBarWidth) + padding * 2,
-                    origPx.Height + ToScreenWH(propBarHeight) + padding * 2);
-
-                // a tiny capture would ask for less than the window minimum, which the platform
-                // then enforces by growing right/down past the work area; grow it about its centre here.
-                int growW = Math.Max(0, ToScreenWH(wnd.MinWidth) - rect.Width);
-                int growH = Math.Max(0, ToScreenWH(wnd.MinHeight) - rect.Height);
-                rect = new PixelRect(rect.X - growW / 2, rect.Y - growH / 2, rect.Width + growW, rect.Height + growH);
-
-                // we shuffle the rect around each edge if it is off screen to try and
-                // achieve a window location that can show with 100% zoom.
-                if (rect.X < workArea.X) rect = rect.Translate(new PixelVector(workArea.X - rect.X, 0));
-                if (rect.Y < workArea.Y) rect = rect.Translate(new PixelVector(0, workArea.Y - rect.Y));
-                if (rect.Right > workArea.Right) rect = rect.Translate(new PixelVector(workArea.Right - rect.Right, 0));
-                if (rect.Bottom > workArea.Bottom) rect = rect.Translate(new PixelVector(0, workArea.Bottom - rect.Bottom));
-
-                // finally intersect with screen to crop if the image really can't fit.
-                rect = rect.Intersect(workArea);
-
-                wnd.WindowStartupLocation = WindowStartupLocation.Manual;
-                wnd.SetWindowRect(rect);
-                wnd.Show();
-                wnd.Activate();
             } else {
-                // it is a new or empty session with no specific area to restore to.
-                wnd.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                var capture = session.OriginalBounds;
+                var hasCapture = capture is { Width: > 0, Height: > 0 };
+                var screen = hasCapture
+                    ? DesktopScreens.FromRect(wnd, new PixelRect(capture.X, capture.Y, capture.Width, capture.Height))
+                    : null;
+                screen ??= DesktopScreens.Primary(wnd);
+                if (screen != null)
+                    wnd.PlaceStartupWindow(screen, new Size(wnd.Width, wnd.Height));
+
+                wnd.WindowState = WindowState.Maximized;
                 wnd.Show();
                 wnd.Activate();
                 // a blank editor is asked for by the tray menu or the New Image Editor hotkey, and
                 // Activate alone loses to the foreground lock after a hotkey: the window turns
                 // active on its own thread but stays behind the app in front.
-                WindowNativeExtensions.ForceForeground(wnd);
+                if (!hasCapture)
+                    WindowNativeExtensions.ForceForeground(wnd);
             }
         }
 
@@ -572,15 +540,70 @@ namespace FlickSnap.UI
             return GetOpenEditors().FirstOrDefault(w => ReferenceEquals(w._session, session));
         }
 
-        private void SetWindowRect(PixelRect rect)
+        private static double DesktopScale(DesktopScreen screen) => OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
+
+        private static PixelRect WorkArea(DesktopScreen screen) =>
+            screen.WorkingArea is { Width: > 0, Height: > 0 } area ? area : screen.Bounds;
+
+        // Before Show, the backend may not know the actual title bar and resize frame size.
+        // The real frame is checked once the window opens.
+        private static readonly Size StartupFrameAllowance = new Size(16, 48);
+
+        private void PlaceStartupWindow(DesktopScreen screen, Size client, PixelPoint? position = null)
         {
-            // all placement math is physical px; divide by the target screen scaling only when
-            // setting the logical Width/Height (decision table #55).
-            var screen = DesktopScreens.FromRect(this, rect) ?? DesktopScreens.Primary(this);
-            var scaling = screen?.Scaling ?? 1.0;
-            Position = rect.Position;
-            Width = rect.Width / scaling;
-            Height = rect.Height / scaling;
+            var area = WorkArea(screen);
+            if (area.Width <= 0 || area.Height <= 0)
+                return;
+
+            var scale = DesktopScale(screen);
+            var frame = new Size(Math.Max(MinWidth, client.Width) + StartupFrameAllowance.Width,
+                Math.Max(MinHeight, client.Height) + StartupFrameAllowance.Height);
+            var bounds = FitFrameToWorkArea(area, PixelSize.FromSize(frame, scale), position);
+            _startupScreen = screen;
+            _centerStartupWindow = position == null;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = bounds.Position;
+            SetStartupClientSize(bounds.Width / scale - StartupFrameAllowance.Width,
+                bounds.Height / scale - StartupFrameAllowance.Height);
+            // A window that starts maximized has no normal layout to sample until it is restored.
+            _normalBounds = new ScreenRect(bounds.X, bounds.Y,
+                (int)Math.Round(Width * screen.Scaling), (int)Math.Round(Height * screen.Scaling));
+        }
+
+        private void FitStartupFrame()
+        {
+            if (_startupScreen is not { } screen || WindowState != WindowState.Normal
+                || FrameSize is not { Width: > 0, Height: > 0 } frame)
+                return;
+
+            var scale = OperatingSystem.IsMacOS() ? 1 : RenderScaling;
+            var actual = PixelSize.FromSize(frame, scale);
+            var bounds = FitFrameToWorkArea(WorkArea(screen), actual, _centerStartupWindow ? null : Position);
+            if (bounds.Size != actual)
+                SetStartupClientSize(ClientSize.Width - (actual.Width - bounds.Width) / scale,
+                    ClientSize.Height - (actual.Height - bounds.Height) / scale);
+            if (Position != bounds.Position)
+                Position = bounds.Position;
+        }
+
+        private void SetStartupClientSize(double width, double height)
+        {
+            width = Math.Max(1, width);
+            height = Math.Max(1, height);
+            MinWidth = Math.Min(MinWidth, width);
+            MinHeight = Math.Min(MinHeight, height);
+            Width = width;
+            Height = height;
+        }
+
+        internal static PixelRect FitFrameToWorkArea(PixelRect area, PixelSize frame, PixelPoint? position = null)
+        {
+            var width = Math.Clamp(frame.Width, 1, area.Width);
+            var height = Math.Clamp(frame.Height, 1, area.Height);
+            var x = position?.X ?? area.X + (area.Width - width) / 2;
+            var y = position?.Y ?? area.Y + (area.Height - height) / 2;
+            return new PixelRect(Math.Clamp(x, area.X, area.Right - width),
+                Math.Clamp(y, area.Y, area.Bottom - height), width, height);
         }
 
         // ====================================================================
@@ -609,7 +632,7 @@ namespace FlickSnap.UI
                 KeyBindings.Add(MakeKeyBinding(command, new KeyGesture(key, KeyModifiers.Meta), parameter));
         }
 
-        private void AddClipboardKeyBinding(RelayCommand command, Key key)
+        private void AddCanvasEditingKeyBinding(RelayCommand command, Key key)
         {
             AddKeyBinding(new GatedKeyCommand(command, () => FocusManager?.GetFocusedElement() is not TextBox), key);
         }
@@ -808,8 +831,9 @@ namespace FlickSnap.UI
                 Description = "Drag from one end to the other. Hold Shift to snap the angle to 15° steps. Drag the middle handle to bend it into a curve." },
             new ToolRegistryEntry { Tool = ToolType.Arrow, DisplayName = "Arrow", Shortcut = Key.A, IconKey = "IconToolArrow", DemoName = "arrow",
                 Description = "Drag from the tail to the point the arrow should hit. Hold Shift to snap to 15° steps. Drag the middle handle to bend it into a curve." },
-            new ToolRegistryEntry { Tool = ToolType.Measure, DisplayName = "Measure", Shortcut = Key.M, IconKey = "IconToolMeasure", DemoName = "measure",
-                Description = "Drag between two points to measure the distance and angle between them. Hold Shift to snap to 15° steps." },
+            new ToolRegistryEntry { Tool = ToolType.Measure, DisplayName = Loc.T(DrawPalette.ToolKey(ToolType.MeasureArea)),
+                Shortcut = Key.M, IconKey = DrawPalette.ToolIconKey(ToolType.MeasureArea),
+                Description = Loc.T("Editor_RulerTip") },
             new ToolRegistryEntry { Tool = ToolType.Pen, DisplayName = "Pen", Shortcut = Key.P, IconKey = "IconToolPen", DemoName = "pen",
                 Description = "Draw a path node by node.",
                 Bullets = new[]
@@ -987,8 +1011,8 @@ namespace FlickSnap.UI
         }
 
         /// <summary>Rebuilds the generated portion of the vertical tool strip (visible tools in the
-        /// resolved order). The fixed Undo/Redo/customize buttons stay at the end; generated
-        /// controls are always inserted at the front.</summary>
+        /// resolved order). Add Image follows Measure when visible, and the fixed
+        /// Undo/Redo/customize buttons stay at the end.</summary>
         private void RebuildToolStrip()
         {
             var order = ToolbarConfig.ResolveToolbarOrder(_settings.Editor);
@@ -1013,6 +1037,7 @@ namespace FlickSnap.UI
 
             var generated = new List<Control>();
             ToolButton pinned = null;
+            int? addImageIndex = null;
 
             // the bare ToolTip theme the rich tips wear (AppResources.axaml); resolved once per
             // rebuild rather than per button, since FindResource walks up to the app resources
@@ -1030,12 +1055,16 @@ namespace FlickSnap.UI
 
                 var button = CreateToolButton(entry, tipTheme);
                 generated.Add(button);
+                if (tool == ToolType.Measure)
+                    addImageIndex = generated.Count;
                 if (tool.ToString() == _settings.Editor.PinnedOverflowTool)
                     pinned = button;
             }
 
+            ToolBar.Children.Remove(btnAddImage);
             for (int i = 0; i < generated.Count; i++)
                 ToolBar.Children.Insert(i, generated[i]);
+            ToolBar.Children.Insert(addImageIndex ?? generated.Count, btnAddImage);
             _generatedToolControls.AddRange(generated);
             ToolBar.PinnedChild = pinned;
         }
@@ -1577,8 +1606,16 @@ namespace FlickSnap.UI
         }
 
         // ====================================================================
-        // File drops (Explorer/Finder)
+        // Image imports (file picker and Explorer/Finder)
         // ====================================================================
+
+        private async void addImage_Click(object sender, RoutedEventArgs e)
+        {
+            var picked = await NiceDialog.ShowSelectFilesDialog(this, Loc.T("Editor_AddImage"),
+                filter: new[] { MediaFileTypes.Images, FilePickerFileTypes.All });
+            if (picked is { Length: > 0 } && _session != null)
+                AddImageFiles(picked);
+        }
 
         /// <summary>Any drag carrying files gets the copy cursor, including files this editor
         /// cannot open: refusing the drop outright would leave the user dragging at a window that
@@ -1592,9 +1629,6 @@ namespace FlickSnap.UI
             e.Handled = true;
         }
 
-        /// <summary>Adds dropped image files to the canvas — the paste path, from a file rather
-        /// than the clipboard: each is copied into the session directory (the session owns its
-        /// artwork; the file the user dragged may be gone tomorrow) and added as a graphic.</summary>
         private void OnDropFiles(object sender, DragEventArgs e)
         {
             var paths = FileDrop.GetLocalPaths(e);
@@ -1602,7 +1636,13 @@ namespace FlickSnap.UI
                 return;
 
             e.Handled = true;
+            AddImageFiles(paths);
+        }
 
+        /// <summary>Copies imported images into the session so its artwork survives changes
+        /// to the source files, then adds them to the canvas.</summary>
+        private void AddImageFiles(IReadOnlyList<string> paths)
+        {
             var graphics = new List<GraphicBase>();
             var rejected = 0;
 
@@ -1623,7 +1663,7 @@ namespace FlickSnap.UI
                     var size = new Size(bmp.PixelSize.Width, bmp.PixelSize.Height);
                     graphics.Add(new GraphicImage(copied, new Rect(new Point(offset, offset), size), new PixelRect()));
                 } catch (Exception ex) {
-                    Debug.WriteLine("Dropped image could not be added: " + ex);
+                    Debug.WriteLine("Image could not be added: " + ex);
                     rejected++;
                 }
             }
@@ -1745,11 +1785,77 @@ namespace FlickSnap.UI
                     Mode = BindingMode.OneWay,
                     Converter = new FuncValueConverter<Skill, bool>(s => s.HasFlag(skill)),
                 },
-                OpenColorPicker);
+                OpenColorPicker, showFontStyle: false);
 
             var at = PropertiesBar.Children.IndexOf(canvasBackgroundItem) + 1;
             foreach (var field in ToolStyleFields.All)
+            {
                 PropertiesBar.Children.Insert(at++, fields.BuildBarItem(field));
+                if (field.Skill == Skill.Font)
+                {
+                    var formatButtons = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 4,
+                    };
+                    PropertiesBar.Children.Insert(at++, formatButtons);
+
+                    AddFormatButton(formatButtons, InlineTextStyle.Bold, "B", "Editor_TextBold");
+                    AddFormatButton(formatButtons, InlineTextStyle.Italic, "I", "Editor_TextItalic");
+                    AddFormatButton(formatButtons, InlineTextStyle.Underline, "U", "Editor_TextUnderline");
+                    drawingCanvas.InlineTextStyleChanged += (_, _) => RefreshFormatVisibility();
+                    drawingCanvas.PropertyChanged += (_, e) =>
+                    {
+                        if (e.Property == DrawingCanvas.ToolProperty)
+                            RefreshFormatVisibility();
+                    };
+                    RefreshFormatVisibility();
+
+                    void RefreshFormatVisibility() => formatButtons.IsVisible = drawingCanvas.CanFormatInlineText;
+                }
+            }
+
+            void AddFormatButton(StackPanel group, InlineTextStyle style, string glyph, string labelKey)
+            {
+                var button = new ToggleButton
+                {
+                    Focusable = false,
+                    Width = 36,
+                    Padding = new Thickness(0),
+                    ClipToBounds = true,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                };
+                var labelGlyph = new TextBlock { Text = glyph };
+                if (style == InlineTextStyle.Italic)
+                {
+                    // A serif capital I has visible crossbars even at the compact toolbar size.
+                    labelGlyph.FontFamily = new FontFamily("Georgia, Times New Roman");
+                    labelGlyph.FontStyle = FontStyle.Italic;
+                    labelGlyph.FontWeight = FontWeight.Bold;
+                    labelGlyph.MinWidth = 16;
+                    labelGlyph.TextAlignment = TextAlignment.Center;
+                }
+                else if (style == InlineTextStyle.Bold)
+                    labelGlyph.FontWeight = FontWeight.Bold;
+                else if (style == InlineTextStyle.Underline)
+                    labelGlyph.TextDecorations = TextDecorations.Underline;
+                button.Content = labelGlyph;
+                var label = Loc.T(labelKey);
+                ToolTip.SetTip(button, label);
+                Avalonia.Automation.AutomationProperties.SetName(button, label);
+                button.Click += (_, _) => drawingCanvas.ToggleInlineTextStyle(style);
+                drawingCanvas.InlineTextStyleChanged += (_, _) => Refresh();
+                drawingCanvas.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == DrawingCanvas.ToolProperty || e.Property == DrawingCanvas.TextFontStyleProperty
+                        || e.Property == DrawingCanvas.TextFontWeightProperty)
+                        Refresh();
+                };
+                Refresh();
+                group.Children.Add(button);
+
+                void Refresh() => button.IsChecked = (drawingCanvas.ActiveInlineTextStyle & style) != 0;
+            }
         }
 
         private GraphicMeasure SelectedMeasure

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.RegularExpressions;
 using FlickSnap.VideoSDK.Model;
 using FlickSnap.VideoSDK.Playback;
 using SkiaSharp;
@@ -1263,18 +1262,12 @@ namespace FlickSnap.VideoSDK.Composition
 
             var typeface = TextTypefaces.Resolve(text.Font, out var ownsTypeface);
             using var ownedTypeface = ownsTypeface ? typeface : null;
-            if (text.Square is { } box)
-            {
-                // Box wrapping is decided in output pixels so a preview's scale can't move
-                // words between lines. The same layout is used by the compositor and gizmo.
-                using var boxFont = new SKFont(typeface, FontSizeOf(text)) { Subpixel = true };
-                var (_, width, height, _, _) = LayoutTextBox(text.Text ?? "", boxFont, box);
-                return (width * textScale, height * textScale);
-            }
-
-            using var font = new SKFont(typeface, (float)(FontSizeOf(text) * textScale)) { Subpixel = true };
-            var block = LayoutText(text.Text, font);
-            return (block.Width, block.Height);
+            // Box wrapping is decided in output pixels so preview and export use the same lines.
+            var box = text.Square != null;
+            var scale = box ? textScale : 1;
+            using var font = new SKFont(typeface, (float)(FontSizeOf(text) * (box ? 1 : textScale))) { Subpixel = true };
+            using var layout = new CaptionLayout(text, font);
+            return (layout.Width * scale, layout.Height * scale);
         }
 
         private static void DrawText(SKCanvas target, TextContent text, Transform transform,
@@ -1290,9 +1283,9 @@ namespace FlickSnap.VideoSDK.Composition
             var fontSize = FontSizeOf(text) * (square != null ? 1 : textScale);
             using var font = new SKFont(typeface, (float)fontSize) { Subpixel = true };
 
-            var (block, blockW, blockH, inset, offset) = square != null
-                ? LayoutTextBox(text.Text ?? "", font, square)
-                : PlainTextLayout(text.Text, font);
+            using var layout = new CaptionLayout(text, font);
+            var blockW = layout.Width;
+            var blockH = layout.Height;
             if (blockW <= 0 || blockH <= 0)
                 return;
 
@@ -1327,77 +1320,13 @@ namespace FlickSnap.VideoSDK.Composition
                     Color = color.WithAlpha(AlphaByte(opacity * color.Alpha / 255.0)),
                 };
 
-                var alignment = square == null ? text.Align : TextAlign.Left;
-                var align = alignment switch
-                {
-                    TextAlign.Center => SKTextAlign.Center,
-                    TextAlign.Right => SKTextAlign.Right,
-                    _ => SKTextAlign.Left,
-                };
-                float x = alignment switch
-                {
-                    TextAlign.Center => blockW / 2,
-                    TextAlign.Right => blockW - inset,
-                    _ => inset,
-                };
-
-                x += offset.X;
-                float baseline = inset - font.Metrics.Ascent + offset.Y;
-                for (int i = 0; i < block.Lines.Length; i++)
-                    target.DrawText(block.Lines[i], x, baseline + i * block.LineHeight, align, font, paint);
+                layout.Draw(target, paint, square == null ? text.Align : TextAlign.Left,
+                    square == null ? 0 : CapCenteringOffset(font));
             }
             finally
             {
                 target.RestoreToCount(save);
             }
-        }
-
-        private static (TextBlock Block, float Width, float Height, float Inset, SKPoint Offset) PlainTextLayout(string text, SKFont font)
-        {
-            var block = LayoutText(text, font);
-            return (block, block.Width, block.Height, 0, default);
-        }
-
-        // Keep non-breaking spaces inside the measured word, like the image editor.
-        private static readonly Regex TextBoxWords = new(@"(?:[^\s\u200B]|[\u00A0\u2007\u202F])+",
-            RegexOptions.CultureInvariant);
-
-        /// <summary>
-        /// Lays out a text box. Offset moves the text inside the box without changing its size:
-        /// down or up so the capitals sit centered between the top and bottom edges whatever the
-        /// font's metrics, and, while the box is sized to its text, sideways so the glyphs' ink
-        /// leaves the same gap to the left and the right edge.
-        /// </summary>
-        private static (TextBlock Block, float Width, float Height, float Inset, SKPoint Offset) LayoutTextBox(
-            string text, SKFont font, TextSquareStyle style)
-        {
-            var unwrapped = LayoutText(text.ReplaceLineEndings("\n"), font);
-            var inset = (float)(style.Padding + style.BorderWidth);
-            var naturalWidth = Math.Max(1, unwrapped.Width);
-            var outerWidth = style.Width > 0
-                ? style.Width
-                : Math.Min(TextSquareStyle.AutomaticMaxWidth, naturalWidth + 2 * inset);
-            var contentWidth = Math.Max(1, (float)(outerWidth - 2 * inset));
-            var capOffset = CapCenteringOffset(font);
-            if (naturalWidth <= contentWidth)
-            {
-                var inkOffset = style.Width > 0 ? 0 : InkCenteringOffset(unwrapped, font, contentWidth);
-                return (unwrapped, contentWidth + 2 * inset, unwrapped.Height + 2 * inset, inset,
-                    new SKPoint(inkOffset, capOffset));
-            }
-
-            foreach (var paragraph in unwrapped.Lines)
-            {
-                foreach (var word in TextBoxWords.EnumerateMatches(paragraph))
-                    contentWidth = Math.Max(contentWidth, font.MeasureText(paragraph.AsSpan(word.Index, word.Length)));
-            }
-
-            var lines = new List<string>(unwrapped.Lines.Length);
-            foreach (var paragraph in unwrapped.Lines)
-                WrapTextBoxLine(lines, paragraph, font, contentWidth);
-
-            var block = new TextBlock(lines.ToArray(), contentWidth, font.Spacing);
-            return (block, contentWidth + 2 * inset, block.Height + 2 * inset, inset, new SKPoint(0, capOffset));
         }
 
         /// <summary>How far to move box text down (negative: up) so the room above the capitals
@@ -1419,61 +1348,6 @@ namespace FlickSnap.VideoSDK.Composition
             var above = -metrics.Ascent - capHeight;
             var below = metrics.Descent + metrics.Leading;
             return (below - above) / 2;
-        }
-
-        /// <summary>How far to move left-aligned box text right (negative: left) so its ink leaves
-        /// the same gap to both sides of <paramref name="width"/>. Advance widths include the
-        /// glyphs' side bearings, which differ between the first and the last letter.</summary>
-        private static float InkCenteringOffset(TextBlock block, SKFont font, float width)
-        {
-            float left = float.MaxValue;
-            float right = float.MinValue;
-            foreach (var line in block.Lines)
-            {
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-                font.MeasureText(line, out var bounds);
-                if (bounds.IsEmpty)
-                    continue;
-                left = Math.Min(left, bounds.Left);
-                right = Math.Max(right, bounds.Right);
-            }
-
-            return left <= right ? ((width - right) - left) / 2 : 0;
-        }
-
-        private static void WrapTextBoxLine(List<string> lines, string paragraph, SKFont font, float width)
-        {
-            if (font.MeasureText(paragraph) <= width)
-            {
-                lines.Add(paragraph);
-                return;
-            }
-
-            int start = 0;
-            int end = 0;
-            float advance = 0;
-            foreach (var word in TextBoxWords.EnumerateMatches(paragraph))
-            {
-                var wordWidth = font.MeasureText(paragraph.AsSpan(word.Index, word.Length));
-                var gapWidth = font.MeasureText(paragraph.AsSpan(end, word.Index - end));
-                if (advance + gapWidth + wordWidth > width)
-                {
-                    if (end > start)
-                        lines.Add(paragraph[start..end]);
-
-                    start = word.Index;
-                    advance = wordWidth;
-                }
-                else
-                {
-                    advance += gapWidth + wordWidth;
-                }
-
-                end = word.Index + word.Length;
-            }
-
-            lines.Add(paragraph[start..end]);
         }
 
         private static void DrawTextBoxBackground(SKCanvas target, TextSquareStyle style,
@@ -1511,36 +1385,6 @@ namespace FlickSnap.VideoSDK.Composition
         }
 
         private static float FontSizeOf(TextContent text) => text.Size > 0 ? (float)text.Size : 32f;
-
-        /// <summary>One measured text block: the lines, the widest line's advance width, and the
-        /// line pitch (<see cref="SKFont.Spacing"/>, which includes the font's leading — the block
-        /// is deliberately taller than the ink).</summary>
-        private readonly struct TextBlock
-        {
-            public TextBlock(string[] lines, float width, float lineHeight)
-            {
-                Lines = lines;
-                Width = width;
-                LineHeight = lineHeight;
-            }
-
-            public string[] Lines { get; }
-
-            public float Width { get; }
-
-            public float LineHeight { get; }
-
-            public float Height => Lines.Length * LineHeight;
-        }
-
-        private static TextBlock LayoutText(string text, SKFont font)
-        {
-            string[] lines = text.Split('\n');
-            float width = 0;
-            foreach (var line in lines)
-                width = Math.Max(width, font.MeasureText(line));
-            return new TextBlock(lines, width, font.Spacing);
-        }
 
         // ---------------------------------------------------------------------------- geometry
 

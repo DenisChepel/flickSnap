@@ -777,7 +777,11 @@ namespace FlickSnap
 
             HotkeyManager.Current = _hotkeys;
             ApplyFeatureHotkeys();
-            DrawOnScreenSession.ActiveInstanceChanged += (s, e) => UpdateCapturerArming();
+            DrawOnScreenSession.ActiveInstanceChanged += (s, e) =>
+            {
+                UpdateCapturerArming();
+                UpdateDrawToolbarHotkey();
+            };
             ScreenCapturePage.OneShotOpenChanged += (s, e) => UpdateCapturerArming();
             UpdateCapturerArming();
             ConfigureCaptureStandby();
@@ -795,6 +799,13 @@ namespace FlickSnap
         /// process runs a capture of its own (see <see cref="HotkeyManager.IsCapturerArmed"/>).</summary>
         private void UpdateCapturerArming() =>
             _hotkeys?.SetCapturerArmed(DrawOnScreenSession.ActiveInstance == null && !ScreenCapturePage.IsOneShotOpen);
+
+        // The global gesture can restore the hidden toolbar even after a screenshot took focus.
+        // Keep it registered only while there is a drawing session to receive the action.
+        private void UpdateDrawToolbarHotkey() =>
+            _hotkeys?.SetAction(HotkeyId.ToggleDrawToolbar,
+                SettingsRoot.Current.DrawOnScreen.IsEnabled && DrawOnScreenSession.ActiveInstance is { } drawing
+                    ? drawing.ToggleToolbarVisibility : null);
 
         /// <summary>A hotkey for a feature the user switched off (Uploads, Recording, Shared
         /// Region or Draw on Screen Off) is
@@ -814,6 +825,7 @@ namespace FlickSnap
             _hotkeys.SetEnabled(HotkeyId.ShareRegion, SettingsRoot.Current.ShareRegion.IsEnabled);
             _hotkeys.SetEnabled(HotkeyId.DrawOnScreen, SettingsRoot.Current.DrawOnScreen.IsEnabled);
             _hotkeys.SetEnabled(HotkeyId.DrawOnScreenshot, SettingsRoot.Current.DrawOnScreen.IsEnabled);
+            UpdateDrawToolbarHotkey();
         }
 
         /// <summary>

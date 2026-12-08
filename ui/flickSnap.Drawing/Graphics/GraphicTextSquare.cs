@@ -19,8 +19,6 @@ namespace FlickSnap.Drawing.Graphics
         [Transient] private double _naturalWidth;
         [Transient] private object _capOffsetKey;
         [Transient] private double _capOffset;
-        [Transient] private object _textOffsetKey;
-        [Transient] private Vector _textOffset;
 
         public GraphicTextSquare() { }
 
@@ -73,11 +71,10 @@ namespace FlickSnap.Drawing.Graphics
             get
             {
                 var text = LayoutText;
-                var key = (text, FontName, FontSize, FontStyle, FontWeight, FontStretch, Editing);
+                var key = (text, FontName, FontSize, FontStyle, FontWeight, FontStretch, Editing, InlineStyles);
                 if (!key.Equals(_naturalWidthKey))
                 {
-                    var form = new FormattedText(text, CultureInfo.InvariantCulture,
-                        FlowDirection.LeftToRight, BodyTypeface, FontSize, null);
+                    var form = TextStyleRuns.Format(text, BodyTypeface, FontSize, null, InlineStyles);
                     // The caret after a space needs the space's advance in the live editor.
                     _naturalWidth = Math.Ceiling(Editing ? form.WidthIncludingTrailingWhitespace : form.Width);
                     _naturalWidthKey = key;
@@ -86,37 +83,8 @@ namespace FlickSnap.Drawing.Graphics
             }
         }
 
-        /// <summary>
-        /// Moves the text inside the box without changing its size: down or up so the capitals
-        /// sit centered between the top and bottom edges whatever the font's metrics, and, while
-        /// the box is sized to its text, sideways so the glyphs' ink leaves the same gap to the
-        /// left and the right edge (advance widths include side bearings that differ between the
-        /// first and the last letter). The video editor's text box does the same.
-        /// </summary>
-        internal override Vector TextOffset
-        {
-            get
-            {
-                var form = CreateFormattedText();
-                var layoutWidth = TextLayoutWidth;
-                var key = (form, layoutWidth, BoxWidth);
-                if (key.Equals(_textOffsetKey))
-                    return _textOffset;
-
-                double x = 0;
-                if (BoxWidth <= 0 && NaturalWidth <= layoutWidth
-                    && form.BuildGeometry(new Point()) is { } geometry)
-                {
-                    var ink = geometry.Bounds;
-                    if (ink.Width > 0)
-                        x = ((layoutWidth - ink.Right) - ink.Left) / 2;
-                }
-
-                _textOffset = new Vector(x, CapCenteringOffset);
-                _textOffsetKey = key;
-                return _textOffset;
-            }
-        }
+        /// <summary>Starts each line at the left padding and centers the capitals vertically.</summary>
+        internal override Vector TextOffset => new Vector(0, CapCenteringOffset);
 
         /// <summary>How far to move the text down (negative: up) so the room above the capitals
         /// equals the room below the last baseline. Every line has the same height, so that room
@@ -151,8 +119,12 @@ namespace FlickSnap.Drawing.Graphics
             map[nameof(TextBoxPadding)] = InvalidationAspects.Bounds | InvalidationAspects.Geometry | InvalidationAspects.Text;
         }
 
-        protected override Size MeasureBox() =>
-            new Size(TextLayoutWidth + 2 * Padding, CreateFormattedText().Height + 2 * Padding);
+        protected override Size MeasureBox()
+        {
+            // Leave room for the caret at the end of a full line before the right padding.
+            var caretRoom = Editing ? 2 : 0;
+            return new Size(TextLayoutWidth + 2 * Padding + caretRoom, CreateFormattedText().Height + 2 * Padding);
+        }
 
         protected override void DrawObjectImpl(DrawingContext context, bool showText)
         {

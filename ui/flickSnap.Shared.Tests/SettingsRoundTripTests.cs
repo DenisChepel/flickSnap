@@ -596,7 +596,7 @@ namespace FlickSnap.Shared.Tests
         }
 
         [Fact]
-        public void Hotkeys_OnWindows_DefaultToThePrintScreenFamily_AndNothingElse()
+        public void Hotkeys_OnWindows_UseTheExpectedDefaults()
         {
             var hotkeys = new SettingsHotkey(OSPlatform.Windows);
 
@@ -604,11 +604,12 @@ namespace FlickSnap.Shared.Tests
             Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Control)), hotkeys.CaptureFullscreenShortcut);
             Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Alt)), hotkeys.CaptureActiveShortcut);
             Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Shift)), hotkeys.StartStopRecordingShortcut);
+            Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.H, HotkeyModifiers.Control | HotkeyModifiers.Shift)), hotkeys.ToggleDrawToolbarShortcut);
             AssertTheRestAreEmpty(hotkeys);
         }
 
         [Fact]
-        public void Hotkeys_OnMacOS_DefaultToCmdShiftDigitsAndF13_AndNothingElse()
+        public void Hotkeys_OnMacOS_UseTheExpectedDefaults()
         {
             // a Mac has no PrintScreen key code, so the Windows family would leave a fresh install
             // with no working hotkey at all. F13 sits where PrintScreen does on a PC keyboard
@@ -618,6 +619,7 @@ namespace FlickSnap.Shared.Tests
 
             Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.D2, CmdShift), new HotkeyGesture(HotkeyKey.F13)), hotkeys.CaptureRegionShortcut);
             Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.D1, CmdShift)), hotkeys.CaptureFullscreenShortcut);
+            Assert.Equal(GestureList.Of(new HotkeyGesture(HotkeyKey.H, CmdShift)), hotkeys.ToggleDrawToolbarShortcut);
             Assert.Empty(hotkeys.CaptureActiveShortcut);
             Assert.Empty(hotkeys.StartStopRecordingShortcut);
             AssertTheRestAreEmpty(hotkeys);

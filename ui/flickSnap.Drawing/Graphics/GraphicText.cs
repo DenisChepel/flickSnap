@@ -113,6 +113,12 @@ namespace FlickSnap.Drawing.Graphics
         }
 
         private string _body;
+        private TextStyleRun[] _inlineStyles;
+        internal TextStyleRun[] InlineStyles
+        {
+            get => _inlineStyles;
+            set => SetAndNormalize(ref _inlineStyles, value);
+        }
         private string _fontName = "Segoe UI";
         private double _fontSize = 12;
         private FontStyle _fontStyle = FontStyle.Normal;
@@ -174,6 +180,7 @@ namespace FlickSnap.Drawing.Graphics
             const InvalidationAspects text =
                 InvalidationAspects.Bounds | InvalidationAspects.Geometry | InvalidationAspects.Text;
             map[nameof(Body)] = text;
+            map[nameof(InlineStyles)] = text;
             map[nameof(FontName)] = text;
             map[nameof(FontSize)] = text;
             map[nameof(FontStyle)] = text;
@@ -201,13 +208,31 @@ namespace FlickSnap.Drawing.Graphics
         {
             get
             {
-                var key = (Body, FontName, FontSize, FontStyle, FontWeight, FontStretch);
+                var key = (Body, FontName, FontSize, FontStyle, FontWeight, FontStretch, InlineStyles);
                 if (key.Equals(_wordMeasureKey))
                     return _widestWord;
 
                 var words = WordSeparators.Replace(Body ?? string.Empty, "\n");
                 var width = string.IsNullOrWhiteSpace(words) ? 0 : new FormattedText(words,
                     CultureInfo.InvariantCulture, FlowDirection.LeftToRight, BodyTypeface, FontSize, null).Width;
+                if (InlineStyles != null && Body != null)
+                {
+                    width = 0;
+                    var start = 0;
+                    foreach (Match separator in WordSeparators.Matches(Body))
+                    {
+                        MeasureWord(separator.Index);
+                        start = separator.Index + separator.Length;
+                    }
+                    MeasureWord(Body.Length);
+
+                    void MeasureWord(int end)
+                    {
+                        if (end > start)
+                            width = Math.Max(width, TextStyleRuns.Format(Body[start..end], BodyTypeface,
+                                FontSize, null, InlineStyles, start).Width);
+                    }
+                }
                 _widestWord = Math.Max(1, Math.Ceiling(width));
                 _wordMeasureKey = key;
                 return _widestWord;
@@ -358,18 +383,12 @@ namespace FlickSnap.Drawing.Graphics
             // color); the Text aspect clear is the fast common path.
             var textColor = TextColor;
             var width = WrapsBody ? TextLayoutWidth : double.PositiveInfinity;
-            var key = (txt, FontName, FontSize, FontStyle, FontWeight, FontStretch, textColor, width);
+            var key = (txt, FontName, FontSize, FontStyle, FontWeight, FontStretch, textColor, width, InlineStyles);
             if (RenderCache.Text is { } cached && key.Equals(RenderCache.TextKey))
                 return cached;
 
             // decision #31: WPF FormattedText(…, Ideal, pixelsPerDip) → Avalonia FormattedText
-            var form = new FormattedText(
-                txt,
-                CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                BodyTypeface,
-                FontSize,
-                RenderResources.GetBrush(textColor));
+            var form = TextStyleRuns.Format(txt, BodyTypeface, FontSize, RenderResources.GetBrush(textColor), InlineStyles);
             if (WrapsBody)
             {
                 form.MaxTextWidth = width;

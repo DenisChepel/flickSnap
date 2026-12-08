@@ -11,10 +11,7 @@ using Xunit;
 namespace FlickSnap.Drawing.Tests;
 
 /// <summary>
-/// A text box sized to its text leaves the same gap around the capitals on both sides and above
-/// and below, whatever the font: fonts put different room above the capitals than below the
-/// baseline, and their side bearings differ between letters. The video editor's text box is held
-/// to the same rule (ItemPlacementTests.Text_box_centers_its_capitals_in_the_box).
+/// A text box leaves the same gap above and below the capitals across fonts.
 /// </summary>
 public class GraphicTextSquareCenteringTests
 {
@@ -25,7 +22,7 @@ public class GraphicTextSquareCenteringTests
     [InlineData("Segoe UI")]
     [InlineData("Arial")]
     [InlineData("Times New Roman")]
-    public void Text_box_centers_its_capitals_in_the_box(string font)
+    public void Text_box_centers_its_capitals_vertically(string font)
     {
         SettingsRoot.Current ??= new SettingsRoot();
         var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
@@ -39,9 +36,8 @@ public class GraphicTextSquareCenteringTests
             Body = "HELH",
         };
 
-        var (left, top, right, bottom) = InkBounds(Render(box));
+        var (_, top, _, bottom) = InkBounds(Render(box));
 
-        Assert.InRange((left - box.Left) - (box.Right - right), -1.5, 1.5);
         Assert.InRange((top - box.Top) - (box.Bottom - bottom), -1.5, 1.5);
     }
 

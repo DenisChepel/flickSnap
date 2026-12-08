@@ -32,9 +32,31 @@ namespace FlickSnap.VideoSDK.Tests
             if (wireActions)
             {
                 foreach (var id in Enum.GetValues<HotkeyId>())
-                    manager.SetAction(id, () => { });
+                    if (id != HotkeyId.ToggleDrawToolbar)
+                        manager.SetAction(id, () => { });
             }
             return (manager, host, settings);
+        }
+
+        [Fact]
+        public void Toolbar_shortcut_is_registered_only_while_wired_and_can_be_reassigned()
+        {
+            var (manager, host, settings) = Create();
+            using var lifetime = manager;
+            var entry = manager.GetEntry(HotkeyId.ToggleDrawToolbar);
+            var defaultGesture = new HotkeyGesture(HotkeyKey.H, HotkeyModifiers.Control | HotkeyModifiers.Shift);
+            Assert.Equal(defaultGesture, Assert.Single(entry.Gestures));
+            Assert.DoesNotContain(host.Live, r => r.Gesture.Equals(defaultGesture));
+
+            manager.SetAction(HotkeyId.ToggleDrawToolbar, () => { });
+            Assert.Single(host.Live, r => r.Gesture.Equals(defaultGesture));
+            entry.ReplaceGesture(0, CtrlShift2);
+            Assert.DoesNotContain(host.Live, r => r.Gesture.Equals(defaultGesture));
+            Assert.Single(host.Live, r => r.Gesture.Equals(CtrlShift2));
+
+            manager.SetAction(HotkeyId.ToggleDrawToolbar, null);
+            Assert.DoesNotContain(host.Live, r => r.Gesture.Equals(CtrlShift2));
+            Assert.Equal(GestureList.Of(CtrlShift2), settings.ToggleDrawToolbarShortcut);
         }
 
         [Fact]
@@ -450,7 +472,8 @@ namespace FlickSnap.VideoSDK.Tests
             var host = new FakeHost();
             using var manager = new HotkeyManager(host, new SettingsHotkey(OSPlatform.OSX));
             foreach (var id in Enum.GetValues<HotkeyId>())
-                manager.SetAction(id, () => { });
+                if (id != HotkeyId.ToggleDrawToolbar)
+                    manager.SetAction(id, () => { });
 
             var cmdShift = HotkeyModifiers.Meta | HotkeyModifiers.Shift;
             var region = manager.GetEntry(HotkeyId.CaptureRegion);

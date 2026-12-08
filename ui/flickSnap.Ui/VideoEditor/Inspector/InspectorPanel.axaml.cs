@@ -46,6 +46,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         public InspectorPanel()
         {
             InitializeComponent();
+            InitializeCaptionEditor();
 
             comboAlign.ItemsSource = Enum.GetValues<TextAlign>();
             // the entry/exit lists depend on the selection (RefreshTransitionKinds)
@@ -152,6 +153,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 _vm.PropertyChanged += ViewModel_PropertyChanged;
 
             RefreshFontButton();
+            SyncCaptionEditor();
             RefreshColorWells();
             RefreshTransitionDefaults();
             RefreshTransitionKinds();
@@ -166,6 +168,9 @@ namespace FlickSnap.UI.VideoEditor.Inspector
         {
             switch (e.PropertyName)
             {
+                case nameof(SelectedItemViewModel.Caption):
+                    SyncCaptionEditor();
+                    break;
                 case nameof(SelectedItemViewModel.FontFamily):
                     RefreshFontButton();
                     break;

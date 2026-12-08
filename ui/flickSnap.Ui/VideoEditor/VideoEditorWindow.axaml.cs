@@ -471,6 +471,7 @@ namespace FlickSnap.UI.VideoEditor
             SyncSessionName();
 
             RestoreWindowBounds();
+            WindowState = WindowState.Maximized;
 
             Opened += VideoEditorWindow_Opened;
 
@@ -2941,8 +2942,8 @@ namespace FlickSnap.UI.VideoEditor
         // Window state & shutdown
         // ====================================================================
 
-        /// <summary>Restores the last window placement when it still intersects a connected
-        /// screen (same format and rules as MainWindow.RestoreWindowBounds).</summary>
+        /// <summary>Restores the normal window bounds when they still intersect a connected screen.
+        /// The editor opens maximized, with these bounds available when the user restores it.</summary>
         private void RestoreWindowBounds()
         {
             var saved = Settings?.WindowBounds;
@@ -2968,9 +2969,6 @@ namespace FlickSnap.UI.VideoEditor
             Position = new PixelPoint(x, y);
             Width = w;
             Height = h;
-
-            if (Settings.WindowMaximized)
-                WindowState = WindowState.Maximized;
         }
 
         private void SaveWindowState()
@@ -2979,7 +2977,6 @@ namespace FlickSnap.UI.VideoEditor
             if (settings == null)
                 return;
 
-            settings.WindowMaximized = WindowState == WindowState.Maximized;
             if (WindowState == WindowState.Normal)
             {
                 settings.WindowBounds = String.Create(CultureInfo.InvariantCulture,

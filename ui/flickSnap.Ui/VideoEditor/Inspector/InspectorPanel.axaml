@@ -4,6 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:colors="clr-namespace:FlickSnap.UI.Dialogs.ColorPicker"
     xmlns:controls="clr-namespace:FlickSnap.UI.Controls"
+    xmlns:converters="using:Avalonia.Data.Converters"
+    xmlns:drawing="using:FlickSnap.Drawing.Tools"
     xmlns:insp="clr-namespace:FlickSnap.UI.VideoEditor.Inspector"
     xmlns:loc="using:FlickSnap.Localization"
     xmlns:model="using:FlickSnap.VideoSDK.Model"
@@ -367,6 +369,15 @@
             <Setter Property="BorderBrush" Value="#666666" />
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="4,2" />
+        </Style>
+        <Style Selector="TextBox.captionEditor:focus /template/ Border#captionFrame">
+            <Setter Property="BorderBrush" Value="{DynamicResource SemiColorPrimary}" />
+        </Style>
+        <Style Selector="ToggleButton.captionFormat">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="ClipToBounds" Value="True" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
 
         <!--  the aspect tiles' inner visuals (see RatioTile). Ratio tiles are a FILLED block with
@@ -1519,14 +1530,61 @@
                         <Rectangle Classes="sectionRule" />
                     </DockPanel>
 
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <ToggleButton x:Name="captionBold" Classes="captionFormat" Focusable="False"
+                                      AutomationProperties.Name="{loc:T Editor_TextBold}" ToolTip.Tip="{loc:T Editor_TextBold}">
+                            <TextBlock Text="B" FontWeight="Bold" />
+                        </ToggleButton>
+                        <ToggleButton x:Name="captionItalic" Classes="captionFormat" Focusable="False"
+                                      AutomationProperties.Name="{loc:T Editor_TextItalic}" ToolTip.Tip="{loc:T Editor_TextItalic}">
+                            <TextBlock Text="I" FontFamily="Georgia, Times New Roman" FontWeight="Bold" FontStyle="Italic"
+                                       MinWidth="16" TextAlignment="Center" />
+                        </ToggleButton>
+                        <ToggleButton x:Name="captionUnderline" Classes="captionFormat" Focusable="False"
+                                      AutomationProperties.Name="{loc:T Editor_TextUnderline}" ToolTip.Tip="{loc:T Editor_TextUnderline}">
+                            <TextBlock Text="U" TextDecorations="Underline" />
+                        </ToggleButton>
+                    </StackPanel>
+
                     <TextBox
                         x:Name="txtText"
-                        Classes="field"
+                        Classes="field captionEditor"
                         AcceptsReturn="True"
+                        IsUndoEnabled="False"
                         MaxHeight="120"
-                        Text="{Binding Text, Mode=TwoWay}"
                         TextWrapping="Wrap"
-                        PlaceholderText="Text" />
+                        PlaceholderText="Text">
+                        <TextBox.Template>
+                            <ControlTemplate TargetType="TextBox">
+                                <Border x:Name="captionFrame" Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="{TemplateBinding CornerRadius}"
+                                        Padding="{TemplateBinding Padding}">
+                                    <Grid ClipToBounds="True">
+                                        <ScrollViewer x:Name="PART_ScrollViewer"
+                                                      Margin="0,0,2,0"
+                                                      HorizontalScrollBarVisibility="Disabled"
+                                                      VerticalScrollBarVisibility="Auto">
+                                            <drawing:InlineTextPresenter x:Name="PART_TextPresenter"
+                                                Text="{TemplateBinding Text}"
+                                                TextWrapping="{TemplateBinding TextWrapping}"
+                                                CaretIndex="{TemplateBinding CaretIndex}"
+                                                SelectionStart="{TemplateBinding SelectionStart}"
+                                                SelectionEnd="{TemplateBinding SelectionEnd}"
+                                                SelectionBrush="{TemplateBinding SelectionBrush}"
+                                                SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                                CaretBrush="Transparent" />
+                                        </ScrollViewer>
+                                        <Panel x:Name="captionCaretLayer" IsHitTestVisible="False" />
+                                        <TextBlock Text="{TemplateBinding PlaceholderText}" Opacity="0.5"
+                                                   IsHitTestVisible="False"
+                                                   IsVisible="{Binding Text, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static converters:StringConverters.IsNullOrEmpty}}" />
+                                    </Grid>
+                                </Border>
+                            </ControlTemplate>
+                        </TextBox.Template>
+                    </TextBox>
 
                     <!--  the button previews the face itself; clicking opens the font picker.
                           Content is kept in step by the code-behind (this project binds at

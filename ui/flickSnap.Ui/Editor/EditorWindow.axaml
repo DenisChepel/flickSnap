@@ -7,6 +7,7 @@
     xmlns:conv="clr-namespace:FlickSnap.UI.Converters"
     xmlns:draw="clr-namespace:FlickSnap.Drawing;assembly=flickSnap.Drawing"
     xmlns:local="clr-namespace:FlickSnap.UI"
+    xmlns:loc="using:FlickSnap.Localization"
     xmlns:tray="clr-namespace:FlickSnap.UI.Controls.Tray"
     xmlns:util="clr-namespace:FlickSnap.Util"
     DragDrop.AllowDrop="True"
@@ -277,6 +278,7 @@
             HorizontalAlignment="Stretch"
             Background="Transparent"
             Classes="chromeBar tipBridge"
+            LineSpacing="4"
             Orientation="Horizontal">
             <controls:DockAndWrapPanel.Styles>
                 <!--  Direct children only: a bare StackPanel selector also reaches the style
@@ -468,8 +470,24 @@
                 Orientation="Vertical"
                 UseLayoutRounding="True">
 
+                <controls:ToolButton
+                    x:Name="btnAddImage"
+                    Classes="wide"
+                    Click="addImage_Click"
+                    IconPath="{StaticResource IconImage}"
+                    ToolTip.HorizontalOffset="6"
+                    ToolTip.Placement="Right">
+                    <ToolTip.Tip>
+                        <ToolTip Theme="{StaticResource RichTipToolTipTheme}">
+                            <controls:ToolTipCard
+                                Description="{loc:T Editor_AddImageTip}"
+                                Header="{loc:T Editor_AddImage}" />
+                        </ToolTip>
+                    </ToolTip.Tip>
+                </controls:ToolButton>
+
                 <!--  The vector/raster tool buttons are generated in code-behind (RebuildToolStrip)
-                      and inserted at the front of this panel; the fixed Undo/Redo/customize
+                      alongside Add Image; the fixed Undo/Redo/customize
                       buttons below dock to the bottom of the strip.  -->
 
                 <!--  Shown by the panel only when overflow is set to Hide and some tools did not

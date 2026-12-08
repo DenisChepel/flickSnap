@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -27,7 +28,10 @@ namespace FlickSnap.Drawing.Tools
         private GraphicText _newText;
         private GraphicText _editText;
         private TextBox _txtBox;
+        private TextBoxEditCaret _editCaret;
         private string _oldText;
+        private TextStyleRun[] _oldRuns;
+        private InlineTextEdit _inlineEdit;
         private WindowBase _topLevel;
         private EventHandler _deactivatedHandler;
 
@@ -101,9 +105,55 @@ namespace FlickSnap.Drawing.Tools
             _txtBox.CaretBrush = textBrush;
 
             _oldText = newGraphic ? "" : graphicsText.Body;
+            _oldRuns = graphicsText.InlineStyles;
 
+            if (!drawingCanvas.IsOverlayMode && graphicsText is not (GraphicStickyNote or GraphicCount))
+            {
+                var initialStyle = drawingCanvas.NewInlineTextStyle;
+                var inlineEdit = new InlineTextEdit(_txtBox, graphicsText,
+                    newGraphic && initialStyle.Mask != InlineTextStyle.None ? initialStyle : null);
+                _inlineEdit = inlineEdit;
+                drawingCanvas.ActiveInlineTextTool = this;
+                _txtBox.IsUndoEnabled = false;
+                _txtBox.TemplateApplied += (_, e) =>
+                    inlineEdit.Presenter = e.NameScope.Find<InlineTextPresenter>("PART_TextPresenter");
+                _txtBox.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == TextBox.SelectionStartProperty || e.Property == TextBox.SelectionEndProperty)
+                        drawingCanvas.NotifyInlineTextStyleChanged();
+                };
+                _txtBox.AddHandler(InputElement.PointerPressedEvent, (_, _) => inlineEdit.ClearTypingStyle(),
+                    RoutingStrategies.Tunnel);
+                _txtBox.PastingFromClipboard += async (sender, e) =>
+                {
+                    if (sender is not TextBox editor || TopLevel.GetTopLevel(editor)?.Clipboard is not { } clipboard)
+                        return;
+                    e.Handled = true;
+                    var (text, runs) = await InlineTextClipboard.ReadAsync(clipboard).ConfigureAwait(true);
+                    if (!ReferenceEquals(editor, _txtBox) || string.IsNullOrEmpty(text))
+                        return;
+                    if (runs == null)
+                        editor.SelectedText = text;
+                    else
+                    {
+                        inlineEdit.Paste(text, runs);
+                        RefreshInlineEdit(drawingCanvas);
+                    }
+                };
+            }
+
+            if (graphicsText is GraphicTextSquare)
+            {
+                var caret = new TextBoxEditCaret(_txtBox);
+                _editCaret = caret;
+                _txtBox.TemplateApplied += (_, e) =>
+                    caret.SetPresenter(e.NameScope.Find<TextPresenter>("PART_TextPresenter"));
+            }
             drawingCanvas.Children.Add(_txtBox);
+            if (_editCaret != null)
+                drawingCanvas.Children.Add(_editCaret);
             drawingCanvas.SetTextEditing(true);
+            drawingCanvas.NotifyInlineTextStyleChanged();
 
             if (graphicsText is GraphicStickyNote note)
             {
@@ -142,7 +192,9 @@ namespace FlickSnap.Drawing.Tools
             // decision #38: WPF PreviewKeyDown → tunnel KeyDown handler
             _txtBox.AddHandler(InputElement.KeyDownEvent, (sender, e) =>
             {
-                if (e.Key == Key.Escape)
+                if (_inlineEdit != null && HandleInlineKey(drawingCanvas, e))
+                    e.Handled = true;
+                else if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
                     AbortOperation(drawingCanvas);
@@ -156,11 +208,20 @@ namespace FlickSnap.Drawing.Tools
                 }
             }, RoutingStrategies.Tunnel);
 
-            _txtBox.TextChanged += (sender, e) =>
+            _txtBox.TextChanging += (sender, e) =>
             {
-                graphicsText.Body = ((TextBox)sender).Text ?? "";
                 if (!ReferenceEquals(sender, _txtBox))
                     return;
+                var text = _txtBox.Text ?? "";
+                if (_inlineEdit is { } inline)
+                {
+                    if (inline.Restoring)
+                        return;
+                    inline.UpdateText(text);
+                    RefreshInlineEdit(drawingCanvas);
+                    return;
+                }
+                graphicsText.Body = text;
                 if (graphicsText is GraphicStickyNote stickyNote)
                     PlaceOverNote(stickyNote);
                 else
@@ -182,6 +243,62 @@ namespace FlickSnap.Drawing.Tools
             _txtBox.ContextMenu = null;
         }
 
+        internal InlineTextStyle CurrentInlineStyle => _inlineEdit?.CurrentStyle ?? InlineTextStyle.None;
+
+        internal void ToggleInlineStyle(DrawingCanvas canvas, InlineTextStyle style)
+        {
+            if (_inlineEdit == null || style is not (InlineTextStyle.Bold or InlineTextStyle.Italic or InlineTextStyle.Underline))
+                return;
+            _inlineEdit.Toggle(style);
+            RefreshInlineEdit(canvas);
+        }
+
+        private void RefreshInlineEdit(DrawingCanvas canvas)
+        {
+            _inlineEdit.Presenter?.RefreshStyles();
+            PlaceOverText(_editText);
+            canvas.NotifyInlineTextStyleChanged();
+        }
+
+        private bool HandleInlineKey(DrawingCanvas canvas, KeyEventArgs e)
+        {
+            _inlineEdit.Backspacing = e.Key == Key.Back;
+            if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End
+                or Key.PageUp or Key.PageDown)
+                _inlineEdit.ClearTypingStyle();
+
+            var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            if (e.Key == Key.A && (e.KeyModifiers == KeyModifiers.Control || e.KeyModifiers == primary))
+            {
+                _inlineEdit.ClearTypingStyle();
+                _txtBox.SelectAll();
+                return true;
+            }
+            if (e.KeyModifiers == primary)
+            {
+                var style = e.Key switch
+                {
+                    Key.B => InlineTextStyle.Bold,
+                    Key.I => InlineTextStyle.Italic,
+                    Key.U => InlineTextStyle.Underline,
+                    _ => InlineTextStyle.None,
+                };
+                if (style != InlineTextStyle.None)
+                {
+                    ToggleInlineStyle(canvas, style);
+                    return true;
+                }
+            }
+            if ((e.Key == Key.Z && (e.KeyModifiers == primary || e.KeyModifiers == (primary | KeyModifiers.Shift)))
+                || (e.Key == Key.Y && e.KeyModifiers == primary))
+            {
+                _inlineEdit.Undo(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                RefreshInlineEdit(canvas);
+                return true;
+            }
+            return false;
+        }
+
         private void PlaceOverText(GraphicText text)
         {
             var width = text.TextLayoutWidth;
@@ -194,6 +311,15 @@ namespace FlickSnap.Drawing.Tools
             var center = text.CenterOfRotation;
             _txtBox.RenderTransform = text.Angle == 0 ? null : new RotateTransform(text.Angle,
                 center.X - origin.X, center.Y - origin.Y);
+            if (_editCaret != null)
+            {
+                Canvas.SetLeft(_editCaret, origin.X);
+                Canvas.SetTop(_editCaret, origin.Y);
+                _editCaret.Width = Math.Max(0, text.Right - text.Padding - origin.X);
+                _editCaret.Height = Math.Max(0, text.Bottom - origin.Y);
+                _editCaret.RenderTransformOrigin = _txtBox.RenderTransformOrigin;
+                _editCaret.RenderTransform = _txtBox.RenderTransform;
+            }
         }
 
         private void PlaceOverNote(GraphicStickyNote note)
@@ -232,8 +358,10 @@ namespace FlickSnap.Drawing.Tools
                 else
                 {
                     // otherwise, revert it to it's previous text
-                    _editText.Body = _oldText;
                     _editText.Editing = false;
+                    _editText.InlineStyles = _oldRuns;
+                    _editText.Body = _oldText;
+                    _editText.Normalize();
                     // the overlay leaves nothing selected, unless the edit came from its select tool
                     _editText.IsSelected = !canvas.IsOverlayMode || canvas.Tool == ToolType.Pointer;
                 }
@@ -247,7 +375,9 @@ namespace FlickSnap.Drawing.Tools
                 // control) cannot run FinishEdit/AbortOperation against a half-torn-down state.
                 var txtBox = _txtBox;
                 _txtBox = null;
+                EndInlineEdit(canvas);
                 DetachDeactivated();
+                RemoveEditCaret(canvas);
                 canvas.Children.Remove(txtBox);
                 canvas.SetTextEditing(false);
             }
@@ -266,14 +396,21 @@ namespace FlickSnap.Drawing.Tools
             }
 
             var newText = _txtBox.Text.Trim();
-            _editText.Body = newText;
+            if (_inlineEdit != null)
+            {
+                _inlineEdit.UpdateText(_txtBox.Text);
+                _inlineEdit.Trim(_txtBox.Text);
+            }
+            else
+                _editText.Body = newText;
 
-            if (newText != _oldText)
+            _editText.Editing = false;
+            _editText.Normalize();
+            if (newText != _oldText || !_oldRuns.AsSpan().SequenceEqual(_editText.InlineStyles))
             {
                 drawingCanvas.AddCommandToHistory(false);
             }
 
-            _editText.Editing = false;
             // the overlay leaves nothing selected, unless the edit came from its select tool
             _editText.IsSelected = !drawingCanvas.IsOverlayMode || drawingCanvas.Tool == ToolType.Pointer;
 
@@ -281,13 +418,32 @@ namespace FlickSnap.Drawing.Tools
             var txtBox = _txtBox;
             _txtBox = null;
             _editText = null;
+            EndInlineEdit(drawingCanvas);
             DetachDeactivated();
+            RemoveEditCaret(drawingCanvas);
             drawingCanvas.Children.Remove(txtBox);
             drawingCanvas.SetTextEditing(false);
 
             // This enables back all ApplicationCommands,
             // which are disabled while textbox is active.
             drawingCanvas.Focus();
+        }
+
+        private void EndInlineEdit(DrawingCanvas canvas)
+        {
+            if (_inlineEdit == null)
+                return;
+            _inlineEdit = null;
+            canvas.ActiveInlineTextTool = null;
+            canvas.NotifyInlineTextStyleChanged();
+        }
+
+        private void RemoveEditCaret(DrawingCanvas canvas)
+        {
+            if (_editCaret == null)
+                return;
+            canvas.Children.Remove(_editCaret);
+            _editCaret = null;
         }
 
         private void DetachDeactivated()
@@ -322,20 +478,19 @@ namespace FlickSnap.Drawing.Tools
             theme.Setters.Add(new Setter(TextBox.SelectionBrushProperty, new SolidColorBrush(Color.FromArgb(0x80, 0x33, 0x99, 0xFF))));
             theme.Setters.Add(new Setter(TemplatedControl.TemplateProperty, new FuncControlTemplate<TextBox>((tb, ns) =>
             {
-                var presenter = new TextPresenter
-                {
-                    Name = "PART_TextPresenter",
-                    [!TextPresenter.TextProperty] = new TemplateBinding(TextBox.TextProperty) { Mode = BindingMode.TwoWay },
-                    [!TextPresenter.CaretIndexProperty] = new TemplateBinding(TextBox.CaretIndexProperty),
-                    [!TextPresenter.SelectionStartProperty] = new TemplateBinding(TextBox.SelectionStartProperty),
-                    [!TextPresenter.SelectionEndProperty] = new TemplateBinding(TextBox.SelectionEndProperty),
-                    [!TextPresenter.TextAlignmentProperty] = new TemplateBinding(TextBox.TextAlignmentProperty),
-                    [!TextPresenter.TextWrappingProperty] = new TemplateBinding(TextBox.TextWrappingProperty),
-                    [!TextPresenter.SelectionBrushProperty] = new TemplateBinding(TextBox.SelectionBrushProperty),
-                    [!TextPresenter.SelectionForegroundBrushProperty] = new TemplateBinding(TextBox.SelectionForegroundBrushProperty),
-                    [!TextPresenter.CaretBrushProperty] = new TemplateBinding(TextBox.CaretBrushProperty),
-                    [!Layoutable.MarginProperty] = new TemplateBinding(TemplatedControl.PaddingProperty),
-                };
+                var presenter = tb.Tag is GraphicText graphic && tb.IsUndoEnabled == false
+                    ? new InlineTextPresenter(graphic)
+                    : new TextPresenter();
+                presenter.Name = "PART_TextPresenter";
+                presenter[!TextPresenter.TextProperty] = new TemplateBinding(TextBox.TextProperty) { Mode = BindingMode.TwoWay };
+                presenter[!TextPresenter.CaretIndexProperty] = new TemplateBinding(TextBox.CaretIndexProperty);
+                presenter[!TextPresenter.SelectionStartProperty] = new TemplateBinding(TextBox.SelectionStartProperty);
+                presenter[!TextPresenter.SelectionEndProperty] = new TemplateBinding(TextBox.SelectionEndProperty);
+                presenter[!TextPresenter.TextAlignmentProperty] = new TemplateBinding(TextBox.TextAlignmentProperty);
+                presenter[!TextPresenter.TextWrappingProperty] = new TemplateBinding(TextBox.TextWrappingProperty);
+                presenter[!TextPresenter.SelectionBrushProperty] = new TemplateBinding(TextBox.SelectionBrushProperty);
+                presenter[!TextPresenter.SelectionForegroundBrushProperty] = new TemplateBinding(TextBox.SelectionForegroundBrushProperty);
+                presenter[!Layoutable.MarginProperty] = new TemplateBinding(TemplatedControl.PaddingProperty);
                 presenter.RegisterInNameScope(ns);
 
                 var scrollViewer = new ScrollViewer
@@ -347,6 +502,10 @@ namespace FlickSnap.Drawing.Tools
                 };
                 scrollViewer.RegisterInNameScope(ns);
 
+                if (tb.Tag is GraphicTextSquare)
+                    presenter.CaretBrush = Brushes.Transparent;
+                else
+                    presenter[!TextPresenter.CaretBrushProperty] = new TemplateBinding(TextBox.CaretBrushProperty);
                 return scrollViewer;
             })));
 

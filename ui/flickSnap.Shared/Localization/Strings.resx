@@ -195,6 +195,9 @@
     <value>Undo</value>
     <comment>Draw on Screen toolbar button tooltip: undoes the last drawing action.</comment>
   </data>
+  <data name="Hotkey_ToggleDrawToolbar" xml:space="preserve">
+    <value>Show / Hide Drawing Toolbar</value>
+  </data>
   <data name="Draw_WindowTitle" xml:space="preserve">
     <value>Draw on Screen</value>
     <comment>Window title of the Draw on Screen toolbar and overlay windows, read by screen readers.</comment>
@@ -288,6 +291,27 @@
   </data>
   <data name="ColorPicker_Opacity" xml:space="preserve">
     <value>Opacity</value>
+  </data>
+  <data name="Editor_AddImage" xml:space="preserve">
+    <value>Add Image</value>
+  </data>
+  <data name="Editor_AddImageTip" xml:space="preserve">
+    <value>Places an image from a file on the canvas.</value>
+  </data>
+  <data name="Font_Size" xml:space="preserve">
+    <value>Size:</value>
+  </data>
+  <data name="Editor_TextBold" xml:space="preserve">
+    <value>Bold</value>
+  </data>
+  <data name="Editor_TextItalic" xml:space="preserve">
+    <value>Italic</value>
+  </data>
+  <data name="Editor_TextUnderline" xml:space="preserve">
+    <value>Underline</value>
+  </data>
+  <data name="Editor_RulerTip" xml:space="preserve">
+    <value>Drag a frame to measure its width and height in pixels. Hold Shift to measure a square.</value>
   </data>
   <data name="Editor_TextSquare" xml:space="preserve">
     <value>Text Box</value>

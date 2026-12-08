@@ -2038,8 +2038,30 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                 if (!Set(ref _text, value) || _syncing)
                     return;
 
-                EditContent<TextContent>("sel:text", t => t.Text = value);
+                EditContent<TextContent>("sel:text", t =>
+                {
+                    t.Text = value;
+                    t.InlineStyles = null;
+                });
+                OnPropertyChanged(nameof(Caption));
             }
+        }
+
+        internal (Guid Id, string Text, CaptionStyleRun[] Styles) Caption =>
+            SelectedItem is { Content: TextContent content } item
+                ? (item.Id, content.Text, content.InlineStyles)
+                : default;
+
+        internal void EditCaption(Guid id, string text, CaptionStyleRun[] styles)
+        {
+            if (Caption.Id != id || id == Guid.Empty)
+                return;
+            Set(ref _text, text, nameof(Text));
+            EditContent<TextContent>("sel:text", content =>
+            {
+                content.Text = text;
+                content.InlineStyles = styles;
+            });
         }
 
         /// <summary>Font family name; empty means the renderer's default face.</summary>
@@ -4187,6 +4209,7 @@ namespace FlickSnap.UI.VideoEditor.Inspector
                     Set(ref _textColorHex, String.IsNullOrEmpty(text.Color) ? "#FFFFFFFF" : text.Color, nameof(TextColorHex));
                     Set(ref _textAlign, text.Align, nameof(TextAlign));
                 }
+                OnPropertyChanged(nameof(Caption));
 
                 Set(ref _volume, item?.Volume ?? 1.0, nameof(Volume));
 

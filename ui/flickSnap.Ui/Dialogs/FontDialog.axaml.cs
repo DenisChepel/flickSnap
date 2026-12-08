@@ -24,10 +24,8 @@ namespace FlickSnap.UI.Dialogs
         private readonly System.Collections.Generic.List<string> _allFamilies;
 
         /// <summary>
-        /// Family-only variant, for callers whose model stores just a face name (the video
-        /// editor's text card): the size/bold/italic column is hidden — showing controls whose
-        /// values would be thrown away would be a lie — and the preview renders at a fixed
-        /// comfortable size.
+        /// Family-only variant for callers such as the video editor, which sets the size in its
+        /// inspector. The preview uses a fixed size.
         /// </summary>
         public FontDialog(string fontFamily, bool familyOnly)
             : this(fontFamily, 16, FontStyle.Normal, FontWeight.Normal)
@@ -35,11 +33,10 @@ namespace FlickSnap.UI.Dialogs
             if (!familyOnly)
                 return;
 
-            SizeStyleHeader.IsVisible = false;
             SizeStylePanel.IsVisible = false;
         }
 
-        public FontDialog(string fontFamily, double fontSize, FontStyle fontStyle, FontWeight fontWeight)
+        public FontDialog(string fontFamily, double fontSize, FontStyle fontStyle, FontWeight fontWeight, bool showStyle = true)
         {
             InitializeComponent();
             Icon = AppStyles.AppIcon;
@@ -77,6 +74,12 @@ namespace FlickSnap.UI.Dialogs
             // Like WPF (ToOpenTypeWeight() > 400), anything heavier than Normal lights up Bold.
             BoldToggle.IsChecked = fontWeight > FontWeight.Normal;
             ItalicToggle.IsChecked = fontStyle == FontStyle.Italic;
+            if (!showStyle)
+            {
+                BoldToggle.IsVisible = false;
+                ItalicToggle.IsVisible = false;
+                SizeStyleHeader.Text = FlickSnap.Localization.Loc.T("Font_Size");
+            }
 
             FontList.SelectionChanged += (_, _) => UpdatePreview();
             SizeBox.ValueChanged += (_, _) => UpdatePreview();

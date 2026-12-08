@@ -440,6 +440,31 @@ namespace FlickSnap.Drawing
 
         internal ToolPointer ToolPointer { get; }
         internal ToolText ToolText { get; }
+        internal ToolText ActiveInlineTextTool { get; set; }
+        internal TextStyle NewInlineTextStyle { get; private set; }
+        private InlineTextStyle DefaultInlineTextStyle =>
+            (TextFontWeight >= FontWeight.Bold ? InlineTextStyle.Bold : InlineTextStyle.None)
+            | (TextFontStyle != FontStyle.Normal ? InlineTextStyle.Italic : InlineTextStyle.None);
+        public InlineTextStyle ActiveInlineTextStyle =>
+            ActiveInlineTextTool?.CurrentInlineStyle ?? NewInlineTextStyle.Resolve(DefaultInlineTextStyle);
+        public bool CanFormatInlineText => ActiveInlineTextTool != null
+            || (!IsOverlayMode && Tool is ToolType.Text or ToolType.TextSquare);
+        public event EventHandler InlineTextStyleChanged;
+
+        public void ToggleInlineTextStyle(InlineTextStyle style)
+        {
+            if (!CanFormatInlineText || style is not (InlineTextStyle.Bold or InlineTextStyle.Italic or InlineTextStyle.Underline))
+                return;
+            if (ActiveInlineTextTool != null)
+                ActiveInlineTextTool.ToggleInlineStyle(this, style);
+            else
+            {
+                NewInlineTextStyle = NewInlineTextStyle.With(style, (ActiveInlineTextStyle & style) == 0);
+                NotifyInlineTextStyleChanged();
+            }
+        }
+
+        internal void NotifyInlineTextStyleChanged() => InlineTextStyleChanged?.Invoke(this, EventArgs.Empty);
         internal ToolPen ToolPen { get; }
         internal ToolBrush ToolBrush { get; }
         internal ToolEraser ToolEraser { get; }
@@ -519,7 +544,7 @@ namespace FlickSnap.Drawing
             [ToolType.TextSquare] = (typeof(GraphicTextSquare), Skill.None),
             [ToolType.Count] = (typeof(GraphicCount), Skill.None),
             [ToolType.Pixelate] = (null, Skill.BlurRadius | Skill.ObscureMode),
-            [ToolType.Measure] = (typeof(GraphicMeasure), Skill.None),
+            [ToolType.Measure] = (typeof(GraphicMeasureArea), Skill.None),
             [ToolType.MeasureArea] = (typeof(GraphicMeasureArea), Skill.None),
         };
 
@@ -634,12 +659,6 @@ namespace FlickSnap.Drawing
                 (point, g) => g.MoveHandleTo(point, 2),
                 snapMode: SnapMode.All);
 
-            var toolMeasure = new ToolDraggable<GraphicMeasure>(
-                () => CursorResources.Measure,
-                point => new GraphicMeasure(ObjectColor, LineWidth, point, point, ObjectScale),
-                (point, g) => g.MoveHandleTo(point, 2),
-                snapMode: SnapMode.All);
-
             var toolMeasureArea = new ToolDraggable<GraphicMeasureArea>(
                 () => CursorResources.Rect,
                 point =>
@@ -676,7 +695,7 @@ namespace FlickSnap.Drawing
             _toolStore[ToolType.TextSquare] = Desc(ToolType.TextSquare, Loc.T("Editor_TextSquare"), new ToolTextSquare());
             _toolStore[ToolType.Count] = Desc(ToolType.Count, "Step Count", new ToolCount());
             _toolStore[ToolType.Pixelate] = Desc(ToolType.Pixelate, "Pixelate", new ToolPixelate());
-            _toolStore[ToolType.Measure] = Desc(ToolType.Measure, "Measure", toolMeasure);
+            _toolStore[ToolType.Measure] = Desc(ToolType.Measure, "Measure", toolMeasureArea);
             // overlay-only like the eraser: the draw-on-screen ruler
             _toolStore[ToolType.MeasureArea] = Desc(ToolType.MeasureArea, "Measure Area", toolMeasureArea);
             // overlay-only (not in the editor's toolbar or ToolRegistry): no object type and no
@@ -975,7 +994,11 @@ namespace FlickSnap.Drawing
             UpdateScaleTransform();
             UpdateClickableSurface();
 
-            // an area measure reads physical pixels, and the overlay's canvas units are DIPs
+            RefreshAreaMeasures();
+        }
+
+        private void RefreshAreaMeasures()
+        {
             foreach (var graphic in GraphicsList)
             {
                 if (graphic is GraphicMeasureArea area)
@@ -1068,6 +1091,8 @@ namespace FlickSnap.Drawing
                 return;
             UpdateScaleTransform();
             UpdateClickableSurface();
+            if (!IsOverlayMode)
+                RefreshAreaMeasures();
             _isAutoFit = false;
             // zoom in/out disable at either end of the stops
             CommandZoomIn?.RaiseCanExecuteChanged();
@@ -1896,7 +1921,7 @@ namespace FlickSnap.Drawing
         /// </summary>
         internal void OnToolGestureEnded()
         {
-            if (IsOverlayMode)
+            if (IsOverlayMode || Tool is ToolType.Measure or ToolType.MeasureArea)
             {
                 UnselectAll();
                 CurrentTool.Instance.SetCursor(this);
@@ -2226,7 +2251,8 @@ namespace FlickSnap.Drawing
                 // the eraser treats a double-click as two clicks (it has nothing to activate), and
                 // so do the overlay's drawing tools (they are sticky: a quick second press draws
                 // again); only its select tool hands a double-click to Activate
-                if (e.ClickCount == 2 && (!IsOverlayMode || Tool == ToolType.Pointer) && Tool != ToolType.Eraser)
+                if (e.ClickCount == 2 && (!IsOverlayMode || Tool == ToolType.Pointer)
+                    && Tool is not (ToolType.Eraser or ToolType.Measure or ToolType.MeasureArea))
                 {
                     // on double click, execute GraphicBase.Activate().
                     // this allows GraphicText to launch an editor etc.
@@ -2714,6 +2740,7 @@ namespace FlickSnap.Drawing
             _translateTransform.Y = Math.Floor(ContentOffset.Y * dpiZoom) / dpiZoom;
 
             UpdateClickableSurface();
+            RefreshAreaMeasures();
         }
 
         protected override void OnLoaded(RoutedEventArgs e)
@@ -2730,6 +2757,7 @@ namespace FlickSnap.Drawing
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnDetachedFromVisualTree(e);
+            _antsTimer?.Stop();
             // teardown flush (final-design §B.6): a debounced scrub tail must not die with the
             // visual tree — serialize and raise StateUpdated now so the session writer gets it
             FlushPendingState();

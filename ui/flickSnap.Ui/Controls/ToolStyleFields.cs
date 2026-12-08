@@ -127,6 +127,7 @@ namespace FlickSnap.UI.Controls
         private readonly IReadOnlyDictionary<StyleValue, string> _paths;
         private readonly Func<Skill, BindingBase> _hasSkill;
         private readonly Action<Control, Color, Action<Color>> _openColorPicker;
+        private readonly bool _showFontStyle;
 
         /// <param name="source">The object the fields bind to.</param>
         /// <param name="paths">Where each value lives on <paramref name="source"/>.</param>
@@ -135,12 +136,14 @@ namespace FlickSnap.UI.Controls
         /// <param name="openColorPicker">Opens the host's mini color picker at a swatch, seeded
         /// with the current color, writing every change through the callback.</param>
         public ToolStyleFields(object source, IReadOnlyDictionary<StyleValue, string> paths,
-            Func<Skill, BindingBase> hasSkill, Action<Control, Color, Action<Color>> openColorPicker)
+            Func<Skill, BindingBase> hasSkill, Action<Control, Color, Action<Color>> openColorPicker,
+            bool showFontStyle = true)
         {
             _source = source;
             _paths = paths;
             _hasSkill = hasSkill;
             _openColorPicker = openColorPicker;
+            _showFontStyle = showFontStyle;
         }
 
         public object Get(StyleValue value) => _source.GetType().GetProperty(_paths[value])!.GetValue(_source);
@@ -337,14 +340,17 @@ namespace FlickSnap.UI.Controls
                     (string)Get(StyleValue.FontFamily),
                     (double)Get(StyleValue.FontSize),
                     (FontStyle)Get(StyleValue.FontStyle),
-                    (FontWeight)Get(StyleValue.FontWeight));
+                    (FontWeight)Get(StyleValue.FontWeight), _showFontStyle);
 
                 if (result != null)
                 {
                     Set(StyleValue.FontFamily, result.TextFontFamilyName);
                     Set(StyleValue.FontSize, result.TextFontSize);
-                    Set(StyleValue.FontStyle, result.TextFontStyle);
-                    Set(StyleValue.FontWeight, result.TextFontWeight);
+                    if (_showFontStyle)
+                    {
+                        Set(StyleValue.FontStyle, result.TextFontStyle);
+                        Set(StyleValue.FontWeight, result.TextFontWeight);
+                    }
                 }
             };
             return button;

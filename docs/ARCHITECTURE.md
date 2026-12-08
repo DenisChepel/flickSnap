@@ -110,6 +110,15 @@ flicksnap_obs_sys          -> libobs built from the crates/obs-studio submodule 
 
 ## Sources of truth
 
+The image editor stores inline formatting on `GraphicText` as `inlineStyles` in the
+document and undo history. Each run uses UTF-16 offsets into `body` and records which
+style flags it overrides. Text from older documents inherits the graphic's font weight
+and style. The in-place presenter and the canvas/export renderer consume these same runs.
+
+Video captions store UTF-16 style ranges in `TextContent.InlineStyles`. The Inspector uses
+the image editor's inline editing and clipboard code through an adapter. VideoSDK measures and
+draws those ranges in `CaptionLayout` for item placement, preview and export.
+
 | Concern | Source of truth | Mirrors / consumers |
 |---|---|---|
 | C ABI, interop types, ABI hash | `crates/flicksnap_interop/src/ffi/` | generated `ui/flickSnap.Interop/Generated/*` |

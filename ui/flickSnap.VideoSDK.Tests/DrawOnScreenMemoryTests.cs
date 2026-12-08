@@ -22,6 +22,44 @@ namespace FlickSnap.VideoSDK.Tests
     public class DrawOnScreenMemoryTests
     {
         [AvaloniaFact]
+        public void Hiding_the_toolbar_keeps_the_session_and_its_ink()
+        {
+            InteropTestGate.Require();
+            var previousSettings = SettingsRoot.Current;
+            SettingsRoot.Current = new SettingsRoot();
+            DrawOnScreenToolbar toolbar = null;
+            DrawOnScreenWindow overlay = null;
+            using var toolbarOpened = Window.WindowOpenedEvent.AddClassHandler<DrawOnScreenToolbar>((window, _) => toolbar ??= window);
+            using var overlayOpened = Window.WindowOpenedEvent.AddClassHandler<DrawOnScreenWindow>((window, _) => overlay ??= window);
+            try
+            {
+                LoadDrawingToolbarResources();
+                DrawOnScreenSession.Show();
+                var session = Assert.IsType<DrawOnScreenSession>(DrawOnScreenSession.ActiveInstance);
+                Assert.True(toolbar.IsVisible);
+                var line = new GraphicLine(Colors.CornflowerBlue, 2, new Point(10, 10), new Point(100, 100));
+                overlay.Canvas.AddGraphic(line);
+                var state = session.State;
+
+                session.ToggleToolbarVisibility();
+                Assert.False(toolbar.IsVisible);
+                Assert.True(overlay.IsVisible);
+                Assert.Same(session, DrawOnScreenSession.ActiveInstance);
+                Assert.Contains(line, overlay.Canvas.GraphicsList);
+
+                session.ToggleToolbarVisibility();
+                Assert.True(toolbar.IsVisible);
+                Assert.Equal(state, session.State);
+                Assert.Contains(line, overlay.Canvas.GraphicsList);
+            }
+            finally
+            {
+                DrawOnScreenSession.ActiveInstance?.ShutdownAsync();
+                SettingsRoot.Current = previousSettings;
+            }
+        }
+
+        [AvaloniaFact]
         public void Global_shortcut_toggles_drawing_and_reopens_with_the_saved_color()
         {
             InteropTestGate.Require();

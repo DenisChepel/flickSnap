@@ -21,7 +21,7 @@ namespace FlickSnap
         Brush, // freehand ink
         Highlighter, // freehand translucent chisel ink
         Eraser, // overlay-only (draw on screen): deletes what it hovers/marquees; never on the editor toolbar
-        MeasureArea, // overlay-only (draw on screen) ruler: a frame labelled with its size in pixels
+        MeasureArea, // Draw on Screen's key for the same pixel-area ruler the editor exposes as Measure
         Laser, // a fading pointer trail, never ink: draw on screen now, the video editor later; never on the image editor toolbar
         TextSquare,
     };

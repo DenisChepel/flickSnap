@@ -57,6 +57,7 @@ namespace FlickSnap.Drawing.History
             if (fieldType == typeof(GraphicImage.ObscuredShape[])) return _obscuredShapes;
             if (fieldType == typeof(PathAnchor[])) return _pathAnchors;
             if (fieldType == typeof(GraphicBrush.Sample[])) return _brushSamples;
+            if (fieldType == typeof(TextStyleRun[])) return TextStyleRunCodec.Instance;
 
             // every remaining persisted field type today (string, bool, int, Color, PixelRect,
             // font enums) serializes to a single leaf and has value/ordinal equality semantics.
@@ -91,6 +92,40 @@ namespace FlickSnap.Drawing.History
             {
                 if (!AreEqual(before, after))
                     changes.Add(prefix);
+            }
+        }
+
+        private sealed class TextStyleRunCodec : IFieldCodec
+        {
+            public static readonly TextStyleRunCodec Instance = new();
+
+            public object Capture(object value) => (value as TextStyleRun[])?.Clone();
+
+            public bool AreEqual(object before, object after) =>
+                ((TextStyleRun[])before).AsSpan().SequenceEqual((TextStyleRun[])after);
+
+            public void EmitPaths(string prefix, object before, object after, SortedSet<string> changes)
+            {
+                var previous = (TextStyleRun[])before;
+                var current = (TextStyleRun[])after;
+                if (previous == null || current == null)
+                {
+                    if (previous != current)
+                        changes.Add(prefix);
+                    return;
+                }
+
+                var count = Math.Min(previous.Length, current.Length);
+                for (var i = 0; i < count; i++)
+                {
+                    var item = prefix + "/item." + i;
+                    if (previous[i].Start != current[i].Start) changes.Add(item + "/Start");
+                    if (previous[i].Length != current[i].Length) changes.Add(item + "/Length");
+                    if (previous[i].Style.Mask != current[i].Style.Mask) changes.Add(item + "/Style/Mask");
+                    if (previous[i].Style.Value != current[i].Style.Value) changes.Add(item + "/Style/Value");
+                }
+                for (var i = count; i < Math.Max(previous.Length, current.Length); i++)
+                    changes.Add(prefix + "/item." + i);
             }
         }
 

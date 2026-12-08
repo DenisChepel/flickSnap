@@ -159,6 +159,8 @@ namespace FlickSnap.Drawing.Rendering
                     if (g.IsSelected && g.Locked)
                         g.DrawLockedSelection(ctx, o.UiScale); // Draw skipped the handles
                 }
+                else if (g is GraphicMeasureArea ruler)
+                    ruler.DrawForExport(ctx);
                 else
                     g.DrawObject(ctx); // export: ink only
             }

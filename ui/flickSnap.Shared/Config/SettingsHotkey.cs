@@ -21,7 +21,7 @@ namespace FlickSnap.Config
         public SettingsHotkey() : this(HotkeyGesture.CurrentPlatform) { }
 
         /// <summary>The defaults as they are on <paramref name="platform"/>, so each OS's set can
-        /// be tested on any one. Only the screenshot actions have defaults: the PrintScreen family
+        /// be tested on any one. The screenshot actions use the PrintScreen family
         /// on Windows (and anywhere else). A Mac has no PrintScreen key code, so there region is
         /// Cmd+Shift+2 — first, as the one the capture page's caption names — and F13, which sits
         /// where PrintScreen does on a PC keyboard plugged into a Mac; the active screen is
@@ -42,6 +42,9 @@ namespace FlickSnap.Config
                 _captureActiveShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Alt));
                 _startStopRecordingShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.PrintScreen, HotkeyModifiers.Shift));
             }
+
+            var primary = platform == OSPlatform.OSX ? HotkeyModifiers.Meta : HotkeyModifiers.Control;
+            _toggleDrawToolbarShortcut = GestureList.Of(new HotkeyGesture(HotkeyKey.H, primary | HotkeyModifiers.Shift));
         }
 
         /// <summary>Which defaults the file was written against, so a change to them can be
@@ -156,6 +159,14 @@ namespace FlickSnap.Config
             set => Set(ref _drawOnScreenshotShortcut, value ?? GestureList.Empty);
         }
 
+        [DisplayName("Show / Hide Drawing Toolbar")]
+        [VisibleWhen(nameof(SettingsDrawOnScreen.Mode), DrawOnScreenMode.On, Section = nameof(SettingsRoot.DrawOnScreen))]
+        public GestureList ToggleDrawToolbarShortcut
+        {
+            get => _toggleDrawToolbarShortcut;
+            set => Set(ref _toggleDrawToolbarShortcut, value ?? GestureList.Empty);
+        }
+
         [DisplayName("Toggle pixel grid in zoom")]
         [VisibleWhen(nameof(SettingsDrawOnScreen.Mode), DrawOnScreenMode.On, Section = nameof(SettingsRoot.DrawOnScreen))]
         public GestureList ZoomGridShortcut
@@ -238,6 +249,7 @@ namespace FlickSnap.Config
         // No default, for the same reason. Unlike the rest it has no tray item either: a screenshot
         // taken from the menu would have to wait out the menu's own fade.
         private GestureList _drawOnScreenshotShortcut = GestureList.Empty;
+        private GestureList _toggleDrawToolbarShortcut;
 
         private GestureList _zoomGridShortcut = DefaultZoomGridShortcuts;
         private GestureList _eyedropperShortcut = DefaultEyedropperShortcuts;

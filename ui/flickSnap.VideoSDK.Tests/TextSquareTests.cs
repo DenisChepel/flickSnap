@@ -1,13 +1,17 @@
 using System;
 using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FlickSnap.UI.VideoEditor;
 using FlickSnap.UI.VideoEditor.Inspector;
 using FlickSnap.VideoSDK.Composition;
@@ -25,6 +29,78 @@ public class TextSquareTests
     {
         Output = new OutputSettings { WidthPx = 256, HeightPx = 256, FpsNum = 30, FpsDen = 1, SampleRate = 48000 },
     };
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Inspector_formats_and_copies_selected_caption_text(bool square)
+    {
+        var session = new EditorSession(NewProject(), null, null);
+        var item = square ? session.AddTextSquare(0, TimeSpan.TicksPerSecond, "Start")
+            : session.AddText(0, TimeSpan.TicksPerSecond);
+        var inspector = new InspectorPanel { DataContext = new SelectedItemViewModel { Session = session } };
+        var window = new Window { Width = 480, Height = 720, Content = inspector };
+        window.Show();
+        try
+        {
+            session.Select(item.Id);
+            Dispatcher.UIThread.RunJobs();
+            inspector.FocusText();
+            var editor = inspector.FindControl<TextBox>("txtText");
+            editor.SelectionStart = editor.SelectionEnd = 1;
+            var primary = System.OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+            window.KeyPressQwerty(PhysicalKey.A, primary);
+            Assert.Equal(square ? "Start" : "Title", editor.SelectedText);
+
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.CreateText("Bold italic under"));
+            data.Add(DataTransferItem.Create(DataFormat.CreateBytesPlatformFormat("text/html"),
+                Encoding.UTF8.GetBytes("<b>Bold</b> <i>italic</i> <u>under</u>")));
+            await window.Clipboard.SetDataAsync(data);
+            window.KeyPressQwerty(PhysicalKey.V, primary);
+            Dispatcher.UIThread.RunJobs();
+            var caption = (TextContent)session.SoleSelectedItem.Content;
+            Assert.Equal("Bold italic under", caption.Text);
+            Assert.Equal(new[]
+            {
+                new CaptionStyleRun(0, 4, CaptionStyle.Bold),
+                new CaptionStyleRun(5, 6, CaptionStyle.Italic),
+                new CaptionStyleRun(12, 5, CaptionStyle.Underline),
+            }, caption.InlineStyles);
+
+            editor.SelectionStart = 0;
+            editor.SelectionEnd = 4;
+            var underline = inspector.FindControl<ToggleButton>("captionUnderline");
+            var point = underline.TranslatePoint(new Rect(underline.Bounds.Size).Center, window).Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Assert.True(editor.IsFocused);
+            Assert.Equal(CaptionStyle.Bold | CaptionStyle.Underline, caption.InlineStyles[0].Style);
+            window.KeyPressQwerty(PhysicalKey.C, primary);
+            Dispatcher.UIThread.RunJobs();
+            var (copiedText, styles) = await FlickSnap.Drawing.Tools.InlineTextClipboard.ReadAsync(window.Clipboard);
+            Assert.Equal("Bold", copiedText);
+            Assert.NotNull(styles);
+            Assert.Equal(FlickSnap.Drawing.Graphics.InlineTextStyle.Bold | FlickSnap.Drawing.Graphics.InlineTextStyle.Underline,
+                Assert.Single(styles).Style.Value);
+            window.KeyPressQwerty(PhysicalKey.Z, primary);
+            Assert.Equal(CaptionStyle.Bold, caption.InlineStyles[0].Style);
+            await window.Clipboard.ClearAsync();
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public void Trailing_spaces_do_not_change_the_size_of_the_composed_text_box()
+    {
+        var caption = new TextContent { Text = "Left", Size = 30, Square = new TextSquareStyle() };
+        var initial = FrameComposer.MeasureText(caption);
+        caption.Text += new string(' ', 400);
+        Assert.Equal(initial, FrameComposer.MeasureText(caption));
+    }
 
     [Fact]
     public void Inspector_edits_survive_undo_redo_and_project_round_trip()

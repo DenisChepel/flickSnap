@@ -54,6 +54,7 @@ namespace FlickSnap.UI.Config
             {
                 new HotkeyRow(HotkeyId.DrawOnScreen, "On Screen"),
                 new HotkeyRow(HotkeyId.DrawOnScreenshot, "On Instant Screenshot"),
+                new HotkeyRow(HotkeyId.ToggleDrawToolbar, FlickSnap.Localization.Loc.T("Hotkey_ToggleDrawToolbar")),
                 new HotkeyRow(HotkeyId.Eyedropper, "Eyedropper"),
                 new HotkeyRow(HotkeyId.ZoomGrid, "Toggle pixel grid in zoom"),
             }),

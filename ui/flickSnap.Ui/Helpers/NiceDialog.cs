@@ -134,9 +134,10 @@ namespace FlickSnap.UI.Helpers
             dialog.Activate();
         }
 
-        public static async Task<SelectedFont> ShowFontDialogAsync(Visual parent, string family, double size, FontStyle style, FontWeight weight)
+        public static async Task<SelectedFont> ShowFontDialogAsync(Visual parent, string family, double size,
+            FontStyle style, FontWeight weight, bool showStyle = true)
         {
-            var dialog = new FontDialog(family, size, style, weight);
+            var dialog = new FontDialog(family, size, style, weight, showStyle);
             var result = await ShowWindowAsync(dialog, TryGetWindowFromVisual(parent), () => dialog.SelectedFont != null);
             return result == true ? dialog.SelectedFont : null;
         }

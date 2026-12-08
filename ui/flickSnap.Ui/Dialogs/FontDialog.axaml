@@ -3,32 +3,33 @@
         xmlns:controls="using:FlickSnap.UI.Controls"
         x:Class="FlickSnap.UI.Dialogs.FontDialog"
         Title="Font"
-        Width="460" Height="460"
+        Width="400" Height="460"
         CanResize="False"
         ShowInTaskbar="False"
         Background="{DynamicResource ApplicationBackgroundBrush}"
         WindowStartupLocation="CenterOwner">
 
-    <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto,Auto" ColumnDefinitions="*,150">
+    <Grid Margin="14" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto">
 
-        <TextBlock Grid.Row="0" Grid.Column="0" Text="Font family:" Margin="0,0,0,6" />
-        <TextBlock x:Name="SizeStyleHeader" Grid.Row="0" Grid.Column="1" Text="Size &amp; style:" Margin="12,0,0,6" />
+        <TextBlock Grid.Row="0" Text="Font family:" Margin="0,0,0,6" />
 
         <TextBox x:Name="FilterBox"
-                 Grid.Row="1" Grid.Column="0"
+                 Grid.Row="1"
                  Margin="0,0,0,6"
                  PlaceholderText="Filter fonts…" />
 
         <ListBox x:Name="FontList"
-                 Grid.Row="2" Grid.Column="0"
+                 Grid.Row="2"
                  SelectionMode="Single"
                  BorderThickness="1"
                  BorderBrush="{DynamicResource SemiColorBorder}"
                  CornerRadius="3"
                  Background="Transparent" />
 
-        <StackPanel x:Name="SizeStylePanel" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Margin="12,0,0,0" Spacing="8">
+        <StackPanel x:Name="SizeStylePanel" Grid.Row="3" Margin="0,12,0,0" Orientation="Horizontal" Spacing="8">
+            <TextBlock x:Name="SizeStyleHeader" Text="Size &amp; style:" VerticalAlignment="Center" />
             <controls:ScrollableUrsaSpinner x:Name="SizeBox"
+                                            Width="80"
                                             Minimum="8"
                                             Maximum="64"
                                             Step="1"
@@ -46,7 +47,7 @@
                           HorizontalContentAlignment="Center" />
         </StackPanel>
 
-        <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2"
+        <Border Grid.Row="4"
                 Margin="0,12,0,0"
                 Height="90"
                 Padding="8"
@@ -60,7 +61,7 @@
                        TextTrimming="CharacterEllipsis" />
         </Border>
 
-        <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
+        <StackPanel Grid.Row="5"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Spacing="8"

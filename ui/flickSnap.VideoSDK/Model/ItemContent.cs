@@ -137,10 +137,19 @@ public sealed record TextSquareStyle
     public double CornerRadius { get; init; }
 }
 
+[Flags]
+public enum CaptionStyle { None = 0, Bold = 1, Italic = 2, Underline = 4 }
+
+/// <summary>A styled range in UTF-16 offsets into the caption text.</summary>
+public readonly record struct CaptionStyleRun(int Start, int Length, CaptionStyle Style);
+
 /// <summary>A text card / caption. Colors are <c>#AARRGGBB</c> strings.</summary>
 public sealed class TextContent : ItemContent
 {
     public string Text { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CaptionStyleRun[] InlineStyles { get; set; }
 
     /// <summary>Font family name; null = the renderer's default.</summary>
     public string Font { get; set; }
@@ -158,6 +167,7 @@ public sealed class TextContent : ItemContent
     public override ItemContent Clone() => new TextContent
     {
         Text = Text,
+        InlineStyles = InlineStyles == null ? null : (CaptionStyleRun[])InlineStyles.Clone(),
         Font = Font,
         Size = Size,
         Color = Color,

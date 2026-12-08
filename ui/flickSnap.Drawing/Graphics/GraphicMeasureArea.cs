@@ -8,8 +8,8 @@ using FlickSnap.Drawing.Rendering;
 namespace FlickSnap.Drawing.Graphics
 {
     /// <summary>
-    /// An area measure (Draw on Screen's ruler): a rectangle outlined in the object color over a faint
-    /// wash of it, with a capsule label under its bottom edge reading the size as "W × H px". The size
+    /// An area measure: a marching-ants frame with a capsule label under its bottom edge
+    /// reading the size as "W × H px". The size
     /// is in pixels: on the draw-on-screen overlay, whose canvas units are the window's DIPs, the
     /// monitor's physical pixels (canvas units × the window's RenderScaling, whatever the overlay's
     /// zoom); in the image editor, whose canvas units are the image's pixels, those. Never rotates:
@@ -44,6 +44,8 @@ namespace FlickSnap.Drawing.Graphics
         // device pixels per canvas unit as drawn (the canvas's ContentScale, zoom included): the
         // frame is a hairline one device pixel wide at any zoom
         [Transient] private double _devicePerUnit = 1;
+        [Transient] private double _labelScale = 1;
+        [Transient] private bool _overlay;
 
         // the part of a move too small to reach the next pixel yet, carried to the next move
         [Transient] private Vector _moveRemainder;
@@ -52,12 +54,17 @@ namespace FlickSnap.Drawing.Graphics
         {
             canvas.KeepMarchingAnts();
             var device = canvas.ContentScale > 0 ? canvas.ContentScale : 1;
-            var scale = canvas.IsOverlayMode ? canvas.DpiZoom : 1;
-            if (scale == _pixelsPerUnit && device == _devicePerUnit)
+            var overlay = canvas.IsOverlayMode;
+            var scale = overlay ? canvas.DpiZoom : 1;
+            var labelScale = canvas.DpiZoom / device;
+            if (scale == _pixelsPerUnit && device == _devicePerUnit && labelScale == _labelScale && overlay == _overlay)
                 return;
             _pixelsPerUnit = scale;
             _devicePerUnit = device;
+            _labelScale = labelScale;
+            _overlay = overlay;
             RenderCache.Clear(InvalidationAspects.Bounds | InvalidationAspects.Geometry | InvalidationAspects.Text);
+            canvas.InvalidateArtwork();
         }
 
         /// <summary>The marching ants' phase, in device pixels: the dashes creep along the frame as
@@ -124,27 +131,36 @@ namespace FlickSnap.Drawing.Graphics
             map[nameof(Bottom)] = shape;
         }
 
-        // the pill hangs below the frame, so it has to be inside the bounds (invalidation, export)
+        // The editor's document bounds stay in image pixels even when the viewport label is
+        // zoomed independently. They also enclose the label at the export scale.
         protected override Rect ComputeBounds()
         {
-            ComputeLabel(out _, out var pill);
+            ComputeLabel(_overlay ? _labelScale : 1, out _, out var pill);
             return base.ComputeBounds().Union(pill);
         }
 
-        internal override void DrawRectangle(DrawingContext ctx)
+        internal override void DrawRectangle(DrawingContext ctx) =>
+            DrawRuler(ctx, 1 / _devicePerUnit, _labelScale, AntsPhase);
+
+        internal void DrawForExport(DrawingContext ctx)
+        {
+            using (ctx.PushTransform(MatrixHelper.Rotation(Angle, CenterOfRotation)))
+                DrawRuler(ctx, 1, 1, 0);
+        }
+
+        private void DrawRuler(DrawingContext ctx, double hair, double labelScale, double phase)
         {
             var bounds = UnrotatedBounds;
 
             // marching ants: a one-device-pixel frame just inside the edges (on the measured pixels,
             // as a selection's), black dashes creeping over white
-            var hair = 1 / _devicePerUnit;
             var frame = bounds.Width > hair && bounds.Height > hair ? bounds.Deflate(hair / 2) : bounds;
             ctx.DrawRectangle(null, new Pen(Brushes.White, hair), frame);
             ctx.DrawRectangle(null, new Pen(Brushes.Black, hair,
-                new DashStyle(new[] { AntsDash, AntsDash }, AntsPhase)), frame);
+                new DashStyle(new[] { AntsDash, AntsDash }, phase)), frame);
 
-            ComputeLabel(out var text, out var pill);
-            var k = LabelScale;
+            var k = labelScale;
+            ComputeLabel(k, out var text, out var pill);
             var outline = pill.Deflate(LabelBorderWidth * k / 2);
             var radius = outline.Height / 2; // a capsule
             ctx.DrawRectangle(RenderResources.GetBrush(LabelBackColor), RenderResources.GetPen(LabelBorderColor, LabelBorderWidth * k),
@@ -152,15 +168,10 @@ namespace FlickSnap.Drawing.Graphics
             ctx.DrawText(text, new Point(pill.X + (LabelPaddingX * k), pill.Y + (LabelPaddingY * k)));
         }
 
-        // the label is a readout, not ink: it keeps its size on screen whatever the zoom, so canvas
-        // units are scaled by the inverse of the zoom (1 at 1:1)
-        private double LabelScale => _pixelsPerUnit / _devicePerUnit;
-
         // The pill, centred under the frame's bottom edge (clear of the stroke). Shared by
         // ComputeBounds and DrawRectangle so the two never disagree about where it sits.
-        private void ComputeLabel(out FormattedText text, out Rect pill)
+        private void ComputeLabel(double k, out FormattedText text, out Rect pill)
         {
-            var k = LabelScale;
             text = GetLabelText(Label, k);
             var width = text.Width + (LabelPaddingX * 2 * k);
             var height = text.Height + (LabelPaddingY * 2 * k);

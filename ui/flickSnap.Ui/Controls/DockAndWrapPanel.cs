@@ -110,6 +110,16 @@ namespace FlickSnap.UI.Controls
             set => SetValue(ItemHeightProperty, value);
         }
 
+        public static readonly StyledProperty<double> LineSpacingProperty =
+            AvaloniaProperty.Register<DockAndWrapPanel, double>(nameof(LineSpacing),
+                validate: value => double.IsFinite(value) && value >= 0);
+
+        public double LineSpacing
+        {
+            get => GetValue(LineSpacingProperty);
+            set => SetValue(LineSpacingProperty, value);
+        }
+
         public static readonly StyledProperty<Orientation> OrientationProperty =
             AvaloniaProperty.Register<DockAndWrapPanel, Orientation>(nameof(Orientation), Orientation.Horizontal);
 
@@ -121,7 +131,8 @@ namespace FlickSnap.UI.Controls
 
         static DockAndWrapPanel()
         {
-            AffectsMeasure<DockAndWrapPanel>(OrientationProperty, ItemWidthProperty, ItemHeightProperty, HideOverflowProperty);
+            AffectsMeasure<DockAndWrapPanel>(OrientationProperty, ItemWidthProperty, ItemHeightProperty,
+                LineSpacingProperty, HideOverflowProperty);
             AffectsArrange<DockAndWrapPanel>(PinnedChildProperty);
         }
 
@@ -205,13 +216,13 @@ namespace FlickSnap.UI.Controls
                 if (DoubleUtil.GreaterThan(curLineSize.U + sz.U, uvConstraint.U)) // need to switch to another line
                 {
                     panelSize.U = Math.Max(curLineSize.U, panelSize.U);
-                    panelSize.V += curLineSize.V;
+                    AddLineHeight(curLineSize.V);
                     curLineSize = sz;
 
                     if (DoubleUtil.GreaterThan(sz.U, uvConstraint.U)) // the element is wider then the constraint - give it a separate line
                     {
                         panelSize.U = Math.Max(sz.U, panelSize.U);
-                        panelSize.V += sz.V;
+                        AddLineHeight(sz.V);
                         curLineSize = new UVSize(Orientation);
                     }
                 }
@@ -224,10 +235,19 @@ namespace FlickSnap.UI.Controls
 
             // the last line size, if any should be added
             panelSize.U = Math.Max(curLineSize.U, panelSize.U);
-            panelSize.V += curLineSize.V;
+            AddLineHeight(curLineSize.V);
 
             // go from UV space to W/H space
             return new Size(panelSize.Width, panelSize.Height);
+
+            void AddLineHeight(double lineHeight)
+            {
+                if (lineHeight <= 0)
+                    return;
+                if (panelSize.V > 0)
+                    panelSize.V += LineSpacing;
+                panelSize.V += lineHeight;
+            }
         }
 
         protected override Size ArrangeOverride(Size finalSize)
@@ -274,18 +294,16 @@ namespace FlickSnap.UI.Controls
 
                 if (DoubleUtil.GreaterThan(curLineSize.U + sz.U, uvFinalSize.U)) // need to switch to another line
                 {
-                    arrangeLine(accumulatedV, curLineSize.V, firstInLine, i, useItemU, itemU);
-
-                    accumulatedV += curLineSize.V;
+                    ArrangeWrappedLine(curLineSize.V, firstInLine, i);
                     curLineSize = sz;
 
                     if (DoubleUtil.GreaterThan(sz.U, uvFinalSize.U)) // the element is wider then the constraint - give it a separate line
                     {
                         // switch to next line which only contain one element
-                        arrangeLine(accumulatedV, sz.V, i, ++i, useItemU, itemU);
-
-                        accumulatedV += sz.V;
+                        ArrangeWrappedLine(sz.V, i, i + 1);
                         curLineSize = new UVSize(Orientation);
+                        firstInLine = i + 1;
+                        continue;
                     }
 
                     firstInLine = i;
@@ -306,11 +324,19 @@ namespace FlickSnap.UI.Controls
                 }
                 else
                 {
-                    arrangeLine(accumulatedV, curLineSize.V, firstInLine, children.Count, useItemU, itemU);
+                    ArrangeWrappedLine(curLineSize.V, firstInLine, children.Count);
                 }
             }
 
             return finalSize;
+
+            void ArrangeWrappedLine(double lineHeight, int start, int end)
+            {
+                if (lineHeight > 0 && accumulatedV > 0)
+                    accumulatedV += LineSpacing;
+                arrangeLine(accumulatedV, lineHeight, start, end, useItemU, itemU);
+                accumulatedV += lineHeight;
+            }
         }
 
         private void arrangeLine(double v, double lineV, int start, int end, bool useItemU, double itemU)

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -35,11 +36,19 @@ public class GraphicTextWidthTests
 
             editor.SelectionStart = editor.SelectionEnd = editor.CaretIndex = editor.Text.Length;
             var lineTop = presenter.TextLayout.HitTestTextPosition(editor.CaretIndex).Y;
+            var left = Canvas.GetLeft(editor);
             window.KeyTextInput(" ");
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("Short ", editor.Text);
             Assert.Equal(lineTop, presenter.TextLayout.HitTestTextPosition(editor.CaretIndex).Y);
             Assert.True(presenter.TextLayout.WidthIncludingTrailingWhitespace <= editor.Bounds.Width);
+
+            window.KeyTextInput(new string(' ', 10));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(left, Canvas.GetLeft(editor));
+            window.KeyTextInput("A");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(left, Canvas.GetLeft(editor));
 
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Shift);
             window.KeyTextInput("Another line");
@@ -50,6 +59,87 @@ public class GraphicTextWidthTests
             Dispatcher.UIThread.RunJobs();
             Assert.True(presenter.TextLayout.TextLines.Count > 2);
             Assert.InRange(editor.Bounds.Width, 1, GraphicText.DefaultBoxWidth - box.Padding * 2);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(0)]
+    [InlineData(22)]
+    public void Text_box_draws_the_caret_between_the_last_glyph_and_the_right_padding(double padding)
+    {
+        var canvas = new DrawingCanvas { Tool = ToolType.TextSquare };
+        var window = new Window { Width = 1200, Height = 300, Content = canvas, Background = Brushes.Black };
+        window.Show();
+        try
+        {
+            var box = new GraphicTextSquare(canvas, new Point(20, 20))
+            {
+                Body = "Last letter",
+                Foreground = Colors.White,
+                ObjectColor = Colors.DarkBlue,
+                BorderColor = Colors.Transparent,
+                TextBoxPadding = padding,
+            };
+            canvas.GraphicsList.Add(box);
+            canvas.ZoomPanActualSize();
+            canvas.ContentOffset = default;
+            canvas.ToolText.CreateTextBox(box, canvas);
+            Dispatcher.UIThread.RunJobs();
+            var editor = Assert.Single(canvas.Children.OfType<TextBox>());
+            Assert.True(editor.IsFocused);
+            editor.CaretBrush = Brushes.Magenta;
+            editor.CaretBlinkInterval = TimeSpan.Zero;
+
+            var glyphRight = AssertCaretInBox(overflowing: false);
+            // Keep the run on one line to exercise the caret limit even when the layout
+            // reports a position beyond the content edge.
+            var presenter = Assert.Single(editor.GetVisualDescendants().OfType<TextPresenter>());
+            presenter.TextWrapping = TextWrapping.NoWrap;
+            window.KeyTextInput(new string(' ', 150));
+            Assert.EndsWith(new string(' ', 150), editor.Text);
+            Assert.InRange(AssertCaretInBox(overflowing: true), glyphRight - 1, glyphRight + 1);
+
+            int AssertCaretInBox(bool overflowing)
+            {
+                editor.SelectionStart = editor.SelectionEnd = editor.CaretIndex = editor.Text.Length;
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                using var frame = window.CaptureRenderedFrame();
+                Assert.NotNull(frame);
+                var topLeft = canvas.TranslatePoint(box.UnrotatedBounds.TopLeft, window).Value;
+                var bottomRight = canvas.TranslatePoint(box.UnrotatedBounds.BottomRight, window).Value;
+                var textRight = canvas.TranslatePoint(new Point(box.Right - box.Padding, box.Bottom), window).Value.X;
+                using var buffer = frame.Lock();
+                var row = new byte[buffer.Size.Width * 4];
+                var lastInkX = -1;
+                var firstCaretX = int.MaxValue;
+                var lastCaretX = -1;
+                for (int y = (int)topLeft.Y; y < Math.Ceiling(bottomRight.Y); y++)
+                {
+                    Marshal.Copy(buffer.Address + y * buffer.RowBytes, row, 0, row.Length);
+                    for (int x = (int)topLeft.X; x < buffer.Size.Width; x++)
+                    {
+                        var i = x * 4;
+                        if (row[i] > 220 && row[i + 1] > 220 && row[i + 2] > 220)
+                            lastInkX = Math.Max(lastInkX, x);
+                        if (row[i] > 220 && row[i + 1] < 30 && row[i + 2] > 220)
+                        {
+                            firstCaretX = Math.Min(firstCaretX, x);
+                            lastCaretX = Math.Max(lastCaretX, x);
+                        }
+                    }
+                }
+                Assert.True(lastInkX >= topLeft.X, $"No text ink in {topLeft}–{bottomRight}; caret at {lastCaretX}");
+                Assert.InRange(firstCaretX, lastInkX + 1, (int)textRight - 1);
+                Assert.InRange(lastCaretX, firstCaretX, (int)textRight - 1);
+                if (overflowing)
+                    Assert.InRange(lastCaretX, (int)textRight - 2, (int)textRight - 1);
+                return lastInkX;
+            }
         }
         finally
         {

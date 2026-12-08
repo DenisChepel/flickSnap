@@ -24,6 +24,7 @@ namespace FlickSnap.UI
         ZoomGrid,
         Eyedropper,
         CaptureMagnifier,
+        ToggleDrawToolbar,
     }
 
     /// <summary>Where a hotkey action's gestures work: everywhere (registered with the OS), or
@@ -309,9 +310,9 @@ namespace FlickSnap.UI
                 // ships with no default gesture (see SettingsHotkey), so this entry exists purely so
                 // the settings page can offer one — Rebind leaves it unregistered until it has one.
                 Entry(HotkeyId.ShareRegion, nameof(SettingsHotkey.ShareRegionShortcut), s => s.ShareRegionShortcut, (s, g) => s.ShareRegionShortcut = g),
-                // no default gesture for any of the rest either (see SettingsHotkey)
                 Entry(HotkeyId.DrawOnScreen, nameof(SettingsHotkey.DrawOnScreenShortcut), s => s.DrawOnScreenShortcut, (s, g) => s.DrawOnScreenShortcut = g),
                 Entry(HotkeyId.DrawOnScreenshot, nameof(SettingsHotkey.DrawOnScreenshotShortcut), s => s.DrawOnScreenshotShortcut, (s, g) => s.DrawOnScreenshotShortcut = g),
+                Entry(HotkeyId.ToggleDrawToolbar, nameof(SettingsHotkey.ToggleDrawToolbarShortcut), s => s.ToggleDrawToolbarShortcut, (s, g) => s.ToggleDrawToolbarShortcut = g),
                 Entry(HotkeyId.ZoomGrid, nameof(SettingsHotkey.ZoomGridShortcut), s => s.ZoomGridShortcut, (s, g) => s.ZoomGridShortcut = g),
                 Entry(HotkeyId.Eyedropper, nameof(SettingsHotkey.EyedropperShortcut), s => s.EyedropperShortcut, (s, g) => s.EyedropperShortcut = g),
                 Entry(HotkeyId.CaptureMagnifier, nameof(SettingsHotkey.CaptureMagnifierShortcut), s => s.CaptureMagnifierShortcut, (s, g) => s.CaptureMagnifierShortcut = g),

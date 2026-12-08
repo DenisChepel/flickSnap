@@ -317,6 +317,33 @@ namespace FlickSnap.Drawing.Tests
         [AvaloniaTheory]
         [InlineData(false)]
         [InlineData(true)]
+        public void Ruler_SnapsToPixelEdgesAndStaysActive(bool overlay)
+        {
+            var tool = overlay ? ToolType.MeasureArea : ToolType.Measure;
+            var canvas = new DrawingCanvas { IsOverlayMode = overlay, Tool = tool };
+            var window = Host(canvas);
+            var pointer = MakePointer();
+
+            var steps = CountSteps(() =>
+            {
+                Press(canvas, pointer, new Point(10.2, 10.4), MouseButton.Left);
+                Release(canvas, pointer, new Point(60.2, 50.4));
+            });
+
+            Assert.Equal(1, steps);
+            var ruler = Assert.IsType<GraphicMeasureArea>(Assert.Single(canvas.GraphicsList));
+            Assert.Equal(new Rect(10, 10, 50, 40), ruler.UnrotatedBounds);
+            Assert.Equal(50, ruler.MeasuredWidth);
+            Assert.Equal(40, ruler.MeasuredHeight);
+            Assert.Equal(tool, canvas.Tool);
+            Assert.False(ruler.IsSelected);
+            Assert.Same(CursorResources.Rect, canvas.Cursor);
+            window.Close();
+        }
+
+        [AvaloniaTheory]
+        [InlineData(false)]
+        [InlineData(true)]
         public void CancelCurrentOperation_KeepsTheTool_OnlyInOverlayMode(bool overlay)
         {
             var canvas = new DrawingCanvas { IsOverlayMode = overlay, Tool = ToolType.Brush };

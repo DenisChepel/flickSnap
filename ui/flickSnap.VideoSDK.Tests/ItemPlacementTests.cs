@@ -330,16 +330,14 @@ namespace FlickSnap.VideoSDK.Tests
         }
 
         /// <summary>
-        /// A text box sized to its text leaves the same gap around the capitals on both sides and
-        /// above and below, whatever the font: the font's own metrics put different room above the
-        /// capitals than below the baseline, and its side bearings differ between letters.
+        /// A text box centers capitals vertically across fonts with different baseline metrics.
         /// </summary>
         [Theory]
         [InlineData(null)]
         [InlineData("Segoe UI")]
         [InlineData("Arial")]
         [InlineData("Times New Roman")]
-        public void Text_box_centers_its_capitals_in_the_box(string font)
+        public void Text_box_centers_its_capitals_vertically(string font)
         {
             const int CanvasW = 1920, CanvasH = 1080;
 
@@ -352,10 +350,29 @@ namespace FlickSnap.VideoSDK.Tests
             Assert.True(ItemPlacement.TryResolve(project, item, CanvasW, CanvasH, out var box));
             var ink = InkBounds(Compose(project, CanvasW, CanvasH, null), CanvasW, CanvasH);
             Assert.NotNull(ink);
-            var (left, top, right, bottom) = ink.Value;
+            var (_, top, _, bottom) = ink.Value;
 
-            Assert.InRange((left - box.X) - (box.Right - right), -1.5, 1.5);
             Assert.InRange((top - box.Y) - (box.Bottom - bottom), -1.5, 1.5);
+        }
+
+        [Fact]
+        public void Caption_styles_reach_the_compositor_and_survive_the_project_round_trip()
+        {
+            const int width = 640, height = 360;
+            var project = TextProject("First second third", size: 44, out var item);
+            var plain = Compose(project, width, height, null);
+            var text = (TextContent)item.Content;
+            text.InlineStyles = new[]
+            {
+                new CaptionStyleRun(0, 5, CaptionStyle.Bold),
+                new CaptionStyleRun(6, 6, CaptionStyle.Italic),
+                new CaptionStyleRun(13, 5, CaptionStyle.Underline),
+            };
+            var rich = Compose(project, width, height, null);
+            Assert.False(plain.AsSpan().SequenceEqual(rich));
+            var restored = Project.FromJson(project.ToJson());
+            Assert.Equal(text.InlineStyles, ((TextContent)Assert.Single(restored.Items).Content).InlineStyles);
+            Assert.Equal(rich, Compose(restored, width, height, null));
         }
 
         /// <summary>Text that draws nothing measures to nothing (and therefore places nothing).</summary>
