@@ -12,9 +12,8 @@
 //! while the next request queues behind it. Nothing here polls for
 //! cancellation.
 //!
-//! Fully self-contained: the models are embedded, and recognition covers Chinese/Japanese/Latin
-//! (PP-OCRv6) and Cyrillic (PaddleOCR's East Slavic recognizer) scripts
-//! without any OS engine or language pack.
+//! The embedded models cover Chinese/Japanese/Latin (PP-OCRv6) and Cyrillic
+//! (PaddleOCR's East Slavic recognizer) without language packs.
 //!
 //! # Pipeline
 //!
@@ -38,15 +37,16 @@
 //! # Inference providers
 //!
 //! The video/audio effects register DirectML/CoreML (`ep_session_builder`);
-//! OCR generally uses ONNX Runtime's CPU provider. A hardware provider pays for session creation
-//! and per-shape graph compilation up front, and this process lives for about
+//! OCR generally uses ONNX Runtime's CPU provider. A hardware provider pays
+//! for session creation and per-shape graph compilation up front. This process lives for about
 //! a second, runs each model a handful of times on shapes that differ with
 //! every selection, and is spawned fresh on every key press — the warm-up
 //! would cost more than it saved, and on DirectML the dynamic-width
 //! recognition batches would recompile on nearly every call. CPU inference
 //! measures well under a second on ordinary selections, which is the budget.
-//! The East Slavic recognizer uses Core ML on Apple Silicon because the ONNX
-//! Runtime CPU provider produced incorrect text for the same input crops.
+//! On Apple Silicon the detector and East Slavic recognizer use Core ML.
+//! The CPU provider produced different detection boxes and misread Cyrillic
+//! even when given the same input crop.
 //!
 //! # Output
 //!
@@ -301,16 +301,17 @@ fn read_request() -> anyhow::Result<OcrRequest> {
     })
 }
 
-/// A CPU-only session over an embedded model.
-fn cpu_session(model: &'static [u8]) -> ort::Result<Session> {
+fn ocr_session(model: &'static [u8], prefer_coreml: bool) -> ort::Result<Session> {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) && prefer_coreml {
+        let session = crate::ep_session_builder(crate::CoreMl::Allowed)
+            .map_err(|error| ort::Error::new(error.to_string()))
+            .and_then(|mut builder| builder.commit_from_memory(model));
+        match session {
+            Ok(session) => return Ok(session),
+            Err(error) => log::warn!("OCR Core ML session initialization failed; trying CPU: {error}"),
+        }
+    }
     Session::builder(crate::ort_environment()?)?.commit_from_memory(model)
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn coreml_session(model: &'static [u8]) -> ort::Result<Session> {
-    crate::ep_session_builder(crate::CoreMl::Allowed)
-        .map_err(|error| ort::Error::new(error.to_string()))?
-        .commit_from_memory(model)
 }
 
 /// The detector, created on first use. `Option` caches a failed init too — a
@@ -324,15 +325,7 @@ fn detector() -> Option<&'static Mutex<Session>> {
     static DET: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
     DET.get_or_init(|| {
         let t = Instant::now();
-        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-        let session = if diagnostic_coreml("detector") {
-            coreml_session(DET_MODEL)
-        } else {
-            cpu_session(DET_MODEL)
-        };
-        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-        let session = cpu_session(DET_MODEL);
-        match session {
+        match ocr_session(DET_MODEL, true) {
             Ok(session) => {
                 log::info!("OCR detector init {:?}", t.elapsed());
                 Some(Mutex::new(session))
@@ -373,15 +366,7 @@ impl Recognizer {
             RecModel::Eslav => (ESLAV_REC_MODEL, ESLAV_CHARSET, "East Slavic"),
         };
         let t = Instant::now();
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let session = if which == RecModel::Eslav || cfg!(test) && diagnostic_coreml("primary") {
-            coreml_session(model)
-        } else {
-            cpu_session(model)
-        };
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        let session = cpu_session(model);
-        match session {
+        match ocr_session(model, which == RecModel::Eslav) {
             Ok(session) => {
                 log::info!("OCR {name} recognizer init {:?}", t.elapsed());
                 Some(Self {
@@ -395,11 +380,6 @@ impl Recognizer {
             }
         }
     }
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn diagnostic_coreml(stage: &str) -> bool {
-    cfg!(test) && std::env::var("FLICKSNAP_OCR_DIAGNOSTIC_ENGINE").as_deref() == Ok(stage)
 }
 
 /// PaddleOCR's CTC label layout: `[blank] + dictionary lines + [space]`.

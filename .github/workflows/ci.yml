@@ -139,12 +139,6 @@ jobs:
               cargo test -p flicksnap_ai ocr::tests::env_compare_recognizers -- --exact --nocapture
             echo "::endgroup::"
           done
-          for stage in detector primary; do
-            echo "::group::OCR with Core ML for $stage"
-            FLICKSNAP_OCR_DIAGNOSTIC_ENGINE="$stage" \
-              cargo test -p flicksnap_ai ocr::tests::mixed_scripts_and_literal_tokens_survive_inference -- --exact --nocapture || true
-            echo "::endgroup::"
-          done
         shell: bash
 
       # App crates only. The recorder crates build libobs from their build scripts, so they
