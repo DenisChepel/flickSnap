@@ -61,6 +61,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Context};
 use image::RgbaImage;
+use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -303,10 +304,12 @@ fn read_request() -> anyhow::Result<OcrRequest> {
 /// A CPU-only session over an embedded model. Plain `Session::builder`, not
 /// `ep_session_builder()` — see the module docs for why OCR stays off the
 /// hardware providers.
-fn cpu_session(model: &'static [u8], disable_kleidiai: bool) -> ort::Result<Session> {
+fn cpu_session(model: &'static [u8], portable: bool) -> ort::Result<Session> {
     let builder = Session::builder(crate::ort_environment()?)?;
-    let mut builder = if disable_kleidiai {
-        builder.with_config_entry("mlas.disable_kleidiai", "1")?
+    let mut builder = if portable {
+        builder
+            .with_optimization_level(GraphOptimizationLevel::Level1)?
+            .with_config_entry("mlas.disable_kleidiai", "1")?
     } else {
         builder
     };
@@ -365,10 +368,10 @@ impl Recognizer {
             RecModel::Eslav => (ESLAV_REC_MODEL, ESLAV_CHARSET, "East Slavic"),
         };
         let t = Instant::now();
-        // The East Slavic fixtures lose Cyrillic on Apple Silicon. Use the standard MLAS
-        // kernels for this model there, bypassing the Arm KleidiAI CPU path (ORT #31569).
-        let disable_kleidiai = cfg!(all(target_os = "macos", target_arch = "aarch64")) && which == RecModel::Eslav;
-        match cpu_session(model, disable_kleidiai) {
+        // Keep the East Slavic recognizer on the portable graph and CPU kernels on
+        // Apple Silicon. Disabling only the KleidiAI kernels did not restore Cyrillic.
+        let portable = cfg!(all(target_os = "macos", target_arch = "aarch64")) && which == RecModel::Eslav;
+        match cpu_session(model, portable) {
             Ok(session) => {
                 log::info!("OCR {name} recognizer init {:?}", t.elapsed());
                 Some(Self {
@@ -1793,10 +1796,18 @@ mod tests {
         (image.into_raw(), width, height)
     }
 
+    fn recognize_fixture(bytes: &[u8], repeats: u32) -> OcrOutcome {
+        static LOG_START: std::sync::Once = std::sync::Once::new();
+        LOG_START.call_once(|| {
+            let _ = simplelog::SimpleLogger::init(log::LevelFilter::Warn, simplelog::Config::default());
+        });
+        let (pixels, width, height) = fixture_bgra(bytes);
+        recognize(&request(pixels.repeat(repeats as usize), width, height * repeats)).unwrap()
+    }
+
     #[test]
     fn mixed_scripts_and_literal_tokens_survive_inference() {
-        let (pixels, width, height) = fixture_bgra(include_bytes!("../tests/fixtures/ocr/mixed.png"));
-        let outcome = recognize(&request(pixels, width, height)).unwrap();
+        let outcome = recognize_fixture(include_bytes!("../tests/fixtures/ocr/mixed.png"), 1);
         assert_eq!(outcome.lines.len(), 27);
         assert_eq!(outcome.lines[4].text, "ОК");
         assert_eq!(outcome.lines[6].text, "ТЕСТ");
@@ -1807,16 +1818,14 @@ mod tests {
 
     #[test]
     fn single_cyrillic_glyph_survives_inference() {
-        let (pixels, width, height) = fixture_bgra(include_bytes!("../tests/fixtures/ocr/single-glyph.png"));
-        let outcome = recognize(&request(pixels, width, height)).unwrap();
+        let outcome = recognize_fixture(include_bytes!("../tests/fixtures/ocr/single-glyph.png"), 1);
         assert_eq!(outcome.full_text, "Я");
     }
 
     #[test]
     fn dense_tiny_tier_keeps_cyrillic() {
-        let (pixels, width, height) = fixture_bgra(include_bytes!("../tests/fixtures/ocr/dense.png"));
         // Repeat the panel to exceed the small-tier budget in a real request.
-        let outcome = recognize(&request(pixels.repeat(2), width, height * 2)).unwrap();
+        let outcome = recognize_fixture(include_bytes!("../tests/fixtures/ocr/dense.png"), 2);
         let expected = "Привет, світ! Ґанок, їжак, єдність.";
         assert_eq!(
             outcome

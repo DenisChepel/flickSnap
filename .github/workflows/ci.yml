@@ -123,6 +123,12 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
+      - name: "Rust gate: AI lint and tests"
+        run: |
+          cargo clippy -p flicksnap_ai --all-targets -- -D warnings
+          cargo test -p flicksnap_ai
+        shell: bash
+
       # App crates only. The recorder crates build libobs from their build scripts, so they
       # are built and tested in build-recorder.yml (their clippy is not gated yet).
       # `cargo fmt --check` covers the whole workspace; the imported recorder crates opt out
@@ -147,8 +153,6 @@ jobs:
           cargo test -p flicksnap_capture
           cargo clippy -p flicksnap_scroll_driver --all-targets -- -D warnings
           cargo test -p flicksnap_scroll_driver
-          cargo clippy -p flicksnap_ai --all-targets -- -D warnings
-          cargo test -p flicksnap_ai
           cargo clippy -p flicksnap_platform --all-targets -- -D warnings
           cargo test -p flicksnap_platform
           cargo clippy -p flicksnap_interop --all-targets -- -D warnings
