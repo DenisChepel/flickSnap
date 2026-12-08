@@ -12,8 +12,7 @@
 //! while the next request queues behind it. Nothing here polls for
 //! cancellation.
 //!
-//! Fully self-contained and platform-independent: the models are embedded,
-//! inference runs on the CPU, and recognition covers Chinese/Japanese/Latin
+//! Fully self-contained: the models are embedded, and recognition covers Chinese/Japanese/Latin
 //! (PP-OCRv6) and Cyrillic (PaddleOCR's East Slavic recognizer) scripts
 //! without any OS engine or language pack.
 //!
@@ -36,16 +35,18 @@
 //! * Reading-order sorting before the cap, so truncation keeps the top of
 //!   the page rather than raw detection order.
 //!
-//! # Why the CPU
+//! # Inference providers
 //!
 //! The video/audio effects register DirectML/CoreML (`ep_session_builder`);
-//! OCR deliberately does not. A hardware provider pays for session creation
+//! OCR generally uses ONNX Runtime's CPU provider. A hardware provider pays for session creation
 //! and per-shape graph compilation up front, and this process lives for about
 //! a second, runs each model a handful of times on shapes that differ with
 //! every selection, and is spawned fresh on every key press — the warm-up
 //! would cost more than it saved, and on DirectML the dynamic-width
 //! recognition batches would recompile on nearly every call. CPU inference
 //! measures well under a second on ordinary selections, which is the budget.
+//! The East Slavic recognizer uses Core ML on Apple Silicon because the ONNX
+//! Runtime CPU provider produced incorrect text for the same input crops.
 //!
 //! # Output
 //!
@@ -61,7 +62,6 @@ use std::time::Instant;
 
 use anyhow::{bail, Context};
 use image::RgbaImage;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -301,19 +301,16 @@ fn read_request() -> anyhow::Result<OcrRequest> {
     })
 }
 
-/// A CPU-only session over an embedded model. Plain `Session::builder`, not
-/// `ep_session_builder()` — see the module docs for why OCR stays off the
-/// hardware providers.
-fn cpu_session(model: &'static [u8], portable: bool) -> ort::Result<Session> {
-    let builder = Session::builder(crate::ort_environment()?)?;
-    let mut builder = if portable {
-        builder
-            .with_optimization_level(GraphOptimizationLevel::Level1)?
-            .with_config_entry("mlas.disable_kleidiai", "1")?
-    } else {
-        builder
-    };
-    builder.commit_from_memory(model)
+/// A CPU-only session over an embedded model.
+fn cpu_session(model: &'static [u8]) -> ort::Result<Session> {
+    Session::builder(crate::ort_environment()?)?.commit_from_memory(model)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn coreml_session(model: &'static [u8]) -> ort::Result<Session> {
+    crate::ep_session_builder(crate::CoreMl::Allowed)
+        .map_err(|error| ort::Error::new(error.to_string()))?
+        .commit_from_memory(model)
 }
 
 /// The detector, created on first use. `Option` caches a failed init too — a
@@ -327,7 +324,15 @@ fn detector() -> Option<&'static Mutex<Session>> {
     static DET: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
     DET.get_or_init(|| {
         let t = Instant::now();
-        match cpu_session(DET_MODEL, false) {
+        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+        let session = if diagnostic_coreml("detector") {
+            coreml_session(DET_MODEL)
+        } else {
+            cpu_session(DET_MODEL)
+        };
+        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+        let session = cpu_session(DET_MODEL);
+        match session {
             Ok(session) => {
                 log::info!("OCR detector init {:?}", t.elapsed());
                 Some(Mutex::new(session))
@@ -368,20 +373,14 @@ impl Recognizer {
             RecModel::Eslav => (ESLAV_REC_MODEL, ESLAV_CHARSET, "East Slavic"),
         };
         let t = Instant::now();
-        // Keep the East Slavic recognizer on the portable graph and CPU kernels on
-        // Apple Silicon. Disabling only the KleidiAI kernels did not restore Cyrillic.
-        let portable = cfg!(all(target_os = "macos", target_arch = "aarch64")) && which == RecModel::Eslav;
-        #[cfg(test)]
-        let session = match (which, std::env::var("FLICKSNAP_OCR_DIAGNOSTIC_ENGINE").as_deref()) {
-            (RecModel::Eslav, Ok("reference")) => reference_session(model),
-            #[cfg(target_os = "macos")]
-            (RecModel::Eslav, Ok("coreml")) => crate::ep_session_builder(crate::CoreMl::Allowed)
-                .map_err(|error| ort::Error::new(error.to_string()))
-                .and_then(|mut builder| builder.commit_from_memory(model)),
-            _ => cpu_session(model, portable),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let session = if which == RecModel::Eslav || cfg!(test) && diagnostic_coreml("primary") {
+            coreml_session(model)
+        } else {
+            cpu_session(model)
         };
-        #[cfg(not(test))]
-        let session = cpu_session(model, portable);
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let session = cpu_session(model);
         match session {
             Ok(session) => {
                 log::info!("OCR {name} recognizer init {:?}", t.elapsed());
@@ -398,16 +397,9 @@ impl Recognizer {
     }
 }
 
-#[cfg(test)]
-fn reference_session(model: &'static [u8]) -> ort::Result<Session> {
-    Session::builder(crate::ort_environment()?)?
-        .with_optimization_level(GraphOptimizationLevel::Disable)?
-        .with_config_entry("mlas.disable_kleidiai", "1")?
-        .with_prepacking(false)?
-        .with_memory_pattern(false)?
-        .with_intra_threads(1)?
-        .with_deterministic_compute(true)?
-        .commit_from_memory(model)
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn diagnostic_coreml(stage: &str) -> bool {
+    cfg!(test) && std::env::var("FLICKSNAP_OCR_DIAGNOSTIC_ENGINE").as_deref() == Ok(stage)
 }
 
 /// PaddleOCR's CTC label layout: `[blank] + dictionary lines + [space]`.
@@ -2295,6 +2287,16 @@ mod tests {
             let (et, ec, st, sc) = (e.text(), e.confidence(), s.text(), s.confidence());
             let route = if is_cyrillic_line(&et) { "eslav" } else { "small" };
             eprintln!("[{route}] {:?} eslav {ec:.3} {et}\n        small {sc:.3} {st}", boxes[i]);
+            if let Some(mixed) = recognize_around_cjk(&mut eslav_rec, &crops[i], &s) {
+                eprintln!("        eslav with CJK strips {:.3} {}", mixed.confidence(), mixed.text());
+                for (first, last) in latin_runs(&mixed) {
+                    let run: String = mixed.glyphs[first..=last]
+                        .iter()
+                        .map(|glyph| glyph.text)
+                        .collect();
+                    eprintln!("        Latin re-read candidate: {run}");
+                }
+            }
             let tight = img.crop_for_rec(&boxes[i]);
             match infer_batch(&mut eslav_rec, &[&tight]) {
                 Ok(readings) => eprintln!("        eslav tight {:.3} {}", readings[0].confidence(), readings[0].text()),
