@@ -19,22 +19,25 @@ namespace FlickSnap.UI
     public static class RecordingOutputPath
     {
         /// <summary>
-        /// The configured output folder as a full path, created if it does not exist yet. Falls
-        /// back to the Videos folder when the configured one is blank or cannot be created (an
-        /// unplugged drive, a path the user has no write access to), and returns null when even
-        /// that fails — the caller then leaves the video in the session directory.
+        /// The configured output folder, or the default folder when the setting is empty,
+        /// still uses the original Videos default, or cannot be created. Installed Windows builds
+        /// keep their default recordings under the installation root. Returns null when the
+        /// default cannot be created so the caller can keep the video in the session directory.
         /// </summary>
         public static string ResolveDirectory(SettingsRecording settings)
         {
             var configured = settings?.OutputDirectory;
-            if (!String.IsNullOrWhiteSpace(configured))
+            var originalDefault = SettingsRecording.DefaultOutputDirectory;
+            var installRoot = OperatingSystem.IsWindows() ? PathConstants.VelopackInstallRoot : null;
+            if (!String.IsNullOrWhiteSpace(configured)
+                && (installRoot == null || !String.Equals(configured, originalDefault, StringComparison.OrdinalIgnoreCase)))
             {
                 var prepared = TryPrepareDirectory(configured);
                 if (prepared != null)
                     return prepared;
             }
 
-            return TryPrepareDirectory(SettingsRecording.DefaultOutputDirectory);
+            return TryPrepareDirectory(installRoot == null ? originalDefault : Path.Combine(installRoot, "recordings"));
         }
 
         /// <summary>

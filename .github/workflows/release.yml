@@ -176,6 +176,23 @@ jobs:
           --shortcuts Desktop,StartMenuRoot
         shell: bash
 
+      - name: Build Windows installer with folder picker
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path "releases/flickSnap-$env:CHANNEL-Setup.exe" -ErrorAction Stop).Path
+          $installer = Join-Path $PWD "flickSnap-$env:CHANNEL-Installer.exe"
+          $icon = (Resolve-Path 'ui/flickSnap.Ui/Assets/flicksnap-default.ico').Path
+          $source = (Resolve-Path 'scripts/WindowsInstaller.cs').Path
+          $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+          $compilerArgs = @(
+            '/nologo', '/target:winexe', '/optimize+', '/reference:System.Windows.Forms.dll',
+            "/resource:$setup,VelopackSetup", "/win32icon:$icon",
+            "/out:$installer", $source
+          )
+          & (Join-Path $framework 'csc.exe') @compilerArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # Merges into the draft created above and leaves it a draft for the publish job to flip.
       - name: Upload to GitHub Releases (Windows)
         if: runner.os == 'Windows'
@@ -185,6 +202,11 @@ jobs:
           --tag "$TAG" --releaseName "$TAG"
           --merge true --publish false --pre ${{ inputs.prerelease }}
         shell: bash
+
+      - name: Upload Windows installer with folder picker
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: gh release upload "$env:TAG" "flickSnap-$env:CHANNEL-Installer.exe" --repo "$env:GITHUB_REPOSITORY"
 
       - name: Pack and upload (macOS)
         if: runner.os == 'macOS'

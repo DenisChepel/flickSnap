@@ -29,7 +29,9 @@ below).
 ### GitHub releases
 
 Run **Release** with the ID of a completed CI run that has the version artifact and all four
-platform packages. Windows ships a Velopack installer with its update channel. macOS ships a
+platform packages. On Windows, use `flickSnap-win-x64-Installer.exe` or
+`flickSnap-win-arm64-Installer.exe` to choose an installation folder. Both use the embedded
+Velopack setup and the existing update channels. macOS ships a
 ZIP containing an ad-hoc signed app and a PKG installer. Download later macOS updates from
 GitHub Releases. SmartScreen or Gatekeeper may prompt when opening the downloads.
 

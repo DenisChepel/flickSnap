@@ -120,8 +120,7 @@ namespace FlickSnap.UI
                 SetOutputFile(VideoContainer.Mp4);
                 _settingsPath = Path.Combine(sessionDir, RecorderArguments.SettingsFileName);
 
-                // normalize the configured output folder up-front (creating it, or falling back to
-                // Videos when it has gone away) and write it back, so the settings page the OPTIONS
+                // Normalize or fall back to the default output folder up front, so the settings page the Options
                 // button opens always names the folder this recording will actually be saved to.
                 var outputDir = RecordingOutputPath.ResolveDirectory(_settings);
                 if (outputDir != null)

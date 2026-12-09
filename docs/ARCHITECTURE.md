@@ -86,6 +86,9 @@ flicksnap_obs_sys          -> libobs built from the crates/obs-studio submodule 
 
   Sessions are listed by `ui/flickSnap.Ui/Session/SessionManager.cs` (a FileSystemWatcher on
   the session root); `SessionInfo` maps `session.json`.
+  Installed Windows builds keep sessions and generated previews under the Velopack root,
+  alongside the default `recordings/` output directory for finished recordings and renders.
+  An explicit custom recording output folder takes precedence.
 - **Recording and editing.**
   1. `VideoCapturePage` drives `flicksnap_recorder` (libobs) through the `recorder` catalog.
   2. The result opens in the video editor (`ui/flickSnap.Ui/VideoEditor`) over `VideoSDK`:
