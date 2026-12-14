@@ -646,5 +646,110 @@ namespace FlickSnap.Drawing.Tests
             Assert.Null(overlay.ContextMenu);
             Assert.Equal(default, overlay.ContentOffset);
         }
+
+        // ====================================================================
+        // Edge auto-scroll (ScrollOverlayViewUnderPointer): the view moves under a still pointer
+        // mid-gesture, and the gesture continues over the picture newly under it.
+        // ====================================================================
+
+        private static void MoveTo(DrawingCanvas canvas, IPointer pointer, Point p)
+        {
+            var props = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other);
+            var source = SurfaceOf(canvas);
+            source.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, source, pointer, RootOf(canvas),
+                ToRoot(canvas, p), 0, props, KeyModifiers.None));
+        }
+
+        // canvas points under fixed root points: the view at zoom 2 maps canvas c to root 2c + offset
+        private static Point UnderRoot(DrawingCanvas canvas, Point root) =>
+            RootOf(canvas).TranslatePoint(root, canvas) ?? root;
+
+        [AvaloniaFact]
+        public void Edge_scroll_stretches_a_shape_being_drawn_over_the_picture_scrolled_in()
+        {
+            var canvas = new DrawingCanvas { IsOverlayMode = true, Tool = ToolType.Rectangle };
+            var window = Host(canvas);
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                canvas.SetOverlayView(2, default);
+                var pointer = MakePointer();
+                Press(canvas, pointer, new Point(50, 50), MouseButton.Left);
+                MoveTo(canvas, pointer, new Point(150, 150));
+                var rect = Assert.IsType<GraphicRectangle>(Assert.Single(canvas.GraphicsList));
+                Assert.Equal(150, rect.Right, 3);
+
+                // the pointer stays at root (300, 300); the picture scrolls 100 left and 40 up
+                var root = ToRoot(canvas, new Point(150, 150));
+                canvas.ScrollOverlayViewUnderPointer(new Point(-100, -40));
+                var corner = UnderRoot(canvas, root);
+                Assert.Equal(200, corner.X, 3);
+                Assert.Equal(170, corner.Y, 3);
+                Assert.Equal(corner.X, rect.Right, 3);
+                Assert.Equal(corner.Y, rect.Bottom, 3);
+                Assert.Equal(50, rect.Left, 3);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [AvaloniaFact]
+        public void Edge_scroll_keeps_a_dragged_selection_under_the_pointer()
+        {
+            var canvas = new DrawingCanvas { IsOverlayMode = true, Tool = ToolType.Pointer };
+            var window = Host(canvas);
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                canvas.SetOverlayView(2, default);
+                var box = Rect(50, 50, 20, 20);
+                canvas.GraphicsList.Add(box);
+
+                var pointer = MakePointer();
+                Press(canvas, pointer, new Point(60, 60), MouseButton.Left);
+                MoveTo(canvas, pointer, new Point(65, 60));
+                Assert.Equal(55, box.Left, 3);
+
+                // the picture scrolls 100 DIPs left under the still pointer: 50 canvas units at zoom 2,
+                // and the box travels with the pointer rather than with the picture
+                canvas.ScrollOverlayViewUnderPointer(new Point(-100, 0));
+                Assert.Equal(105, box.Left, 3);
+                Assert.Equal(50, box.Top, 3);
+
+                // a real move after the scroll continues from there, with no jump
+                MoveTo(canvas, pointer, new Point(116, 60));
+                Assert.Equal(106, box.Left, 3);
+                Release(canvas, pointer, new Point(116, 60));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [AvaloniaFact]
+        public void Edge_scroll_without_a_gesture_only_moves_the_view()
+        {
+            var canvas = new DrawingCanvas { IsOverlayMode = true, Tool = ToolType.Pointer };
+            var window = Host(canvas);
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                canvas.SetOverlayView(2, default);
+                var box = Rect(50, 50, 20, 20);
+                canvas.GraphicsList.Add(box);
+
+                canvas.ScrollOverlayViewUnderPointer(new Point(-100, 0));
+                Assert.Equal(new Point(-100, 0), canvas.ContentOffset);
+                Assert.Equal(50, box.Left, 3);
+                Assert.Equal(0, canvas.SelectedCount);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
     }
 }

@@ -102,6 +102,13 @@ namespace FlickSnap.Drawing.Tools
             return null;
         }
 
+        public override void OnViewScrolled(DrawingCanvas canvas, Vector rootShift)
+        {
+            // the picture points last seen under the pointer moved with the view
+            _lastPointRoot += rootShift;
+            _pressRoot += rootShift;
+        }
+
         /// <summary>
         /// Handle mouse down.
         /// Start moving, resizing or group selection.

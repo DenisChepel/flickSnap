@@ -121,6 +121,13 @@ namespace FlickSnap.Drawing.Tools
         /// Called by DrawingCanvas for the outgoing tool in OnToolChanged and before Undo/Redo.</summary>
         public virtual void CommitPending(DrawingCanvas canvas) { }
 
+        /// <summary>The view scrolled by <paramref name="rootShift"/> (root-window DIPs) under a
+        /// still pointer mid-gesture, and a replayed move follows
+        /// (<see cref="DrawingCanvas.ScrollOverlayViewUnderPointer"/>). A tool that keeps its drag
+        /// in root space moves that bookkeeping with the picture, so the replay reads as pointer
+        /// travel over the picture; tools that work from absolute canvas points need nothing.</summary>
+        public virtual void OnViewScrolled(DrawingCanvas canvas, Vector rootShift) { }
+
         /// <summary>The pointer left the canvas: drop any hover chrome.</summary>
         public virtual void OnMouseLeave(DrawingCanvas canvas) { }
 

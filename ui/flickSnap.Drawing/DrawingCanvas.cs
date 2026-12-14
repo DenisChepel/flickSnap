@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
@@ -491,6 +492,18 @@ namespace FlickSnap.Drawing
         // teleport the dragged geometry — the same reason ToolPointer keeps its own drag
         // bookkeeping in root space.
         private Point? _lastPointerRoot;
+
+        // when the pointer was last cached (Stopwatch ticks): a sample that has no event of its own
+        // (ScrollOverlayViewUnderPointer) dates itself from here in the pointer's clock
+        private long _lastPointerClock;
+
+        private void CachePointer(PointerState s, bool keepRoot = false)
+        {
+            _lastPointerState = s;
+            _lastPointerClock = Stopwatch.GetTimestamp();
+            if (!keepRoot)
+                _lastPointerRoot = CanvasToRoot(s.Position);
+        }
 
         // guards the synthetic move replay against key auto-repeat (see OnKeyDown)
         private bool _shiftReplayed;
@@ -1057,6 +1070,41 @@ namespace FlickSnap.Drawing
             _overlayZoom = double.IsFinite(zoom) && zoom > 0 ? zoom : 1;
             _overlayOffset = offset;
             ApplyOverlayScale();
+        }
+
+        /// <summary>
+        /// <see cref="SetOverlayView"/> at the current zoom, for a view that scrolls under a still
+        /// pointer in the middle of a gesture (draw on screen's edge auto-scroll): the gesture carries
+        /// on as though the pointer had travelled over the picture by as much, so a shape being drawn
+        /// keeps stretching and a dragged selection stays under the pointer.
+        /// </summary>
+        public void ScrollOverlayViewUnderPointer(Point offset)
+        {
+            if (!IsOverlayMode)
+                return;
+
+            var before = CanvasToRoot(default);
+            SetOverlayView(_overlayZoom, offset);
+            if (!_isToolMouseDown || !IsMouseCaptured || _lastPointerState is not { } last)
+                return;
+
+            // a pure translation, so any one point gives the shift of the whole picture
+            CurrentTool.Instance.OnViewScrolled(this, CanvasToRoot(default) - before);
+
+            // the real pointer rides along, so this counts as an input sample (a brush stroke takes
+            // the point); there is no event behind it, so no coalesced points either
+            var elapsed = Stopwatch.GetElapsedTime(_lastPointerClock).TotalMilliseconds;
+            var state = last with
+            {
+                Position = _lastPointerRoot is { } root ? RootToCanvas(root) : last.Position,
+                Pointer = _capturedPointer,
+                Timestamp = last.Timestamp + (ulong)Math.Max(0, elapsed),
+                Args = null,
+            };
+            CachePointer(state, keepRoot: true);
+
+            if (!state.MiddlePressed && !state.RightPressed)
+                CurrentTool.Instance.OnMouseMove(this, state);
         }
 
         private void OnGraphicsListChanged(GraphicCollection oldValue, GraphicCollection newValue)
@@ -2228,8 +2276,7 @@ namespace FlickSnap.Drawing
             this.Focus();
 
             var s = PointerState.From(e, this);
-            _lastPointerState = s;
-            _lastPointerRoot = CanvasToRoot(s.Position);
+            CachePointer(s);
 
             // Re-seed the auto-repeat latch from the real modifier state at drag start. OnKeyDown /
             // OnKeyUp only observe keys routed through the canvas, so a Shift press or release that
@@ -2301,8 +2348,7 @@ namespace FlickSnap.Drawing
             base.OnPointerMoved(e);
 
             var s = PointerState.From(e, this);
-            _lastPointerState = s;
-            _lastPointerRoot = CanvasToRoot(s.Position);
+            CachePointer(s);
 
             if (!s.MiddlePressed && !s.RightPressed)
             {
@@ -2315,8 +2361,7 @@ namespace FlickSnap.Drawing
             base.OnPointerReleased(e);
 
             var s = PointerState.From(e, this);
-            _lastPointerState = s;
-            _lastPointerRoot = CanvasToRoot(s.Position);
+            CachePointer(s);
 
             if (e.InitialPressMouseButton == MouseButton.Left)
             {

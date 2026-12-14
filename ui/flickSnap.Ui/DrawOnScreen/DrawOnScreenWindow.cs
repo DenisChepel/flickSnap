@@ -42,6 +42,16 @@ namespace FlickSnap.UI.DrawOnScreen
         // how far one wheel notch scrolls a zoomed screen (Shift: across, Alt: down), in window DIPs
         private const double WheelScrollStep = 120;
 
+        // edge auto-scroll: a drawing or dragging gesture held within this many DIPs of the window's
+        // edge (or past it) scrolls a zoomed picture that way, from a fifth of the full speed at the
+        // zone's inner line to all of it at the edge, in window DIPs a second
+        private const double EdgeScrollZone = 24;
+        private const double EdgeScrollSpeed = 1000;
+
+        private Point _pointer;
+        private bool _edgeScrollQueued;
+        private TimeSpan? _edgeScrollTime;
+
         private readonly Panel _root;
 
         // laid over the canvas while the pan key is held: it wears the grabbing hand, and the canvas,
@@ -125,6 +135,8 @@ namespace FlickSnap.UI.DrawOnScreen
             // ahead of the canvas, which pins itself 1:1 in overlay mode anyway; a no-op while there
             // is no picture to zoom
             AddHandler(PointerWheelChangedEvent, OnPreviewPointerWheel, RoutingStrategies.Tunnel);
+            // every move, the captured ones off the window included: where the edge scroll reads the pointer
+            AddHandler(PointerMovedEvent, OnPreviewPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
             Content = _root;
 
             // pre-show geometry from the monitor's own scaling as a best guess; Opened re-applies it
@@ -201,17 +213,112 @@ namespace FlickSnap.UI.DrawOnScreen
             UpdateBackdropTransform();
         }
 
-        private void UpdateBackdropTransform()
+        private void UpdateBackdropTransform(bool underGesture = false)
         {
             if (_backdropImage == null)
                 return;
 
             var size = _backdropImage.Bounds.Size;
-            _backdropImage.SetView(_zoom, new Point(_pan.X * size.Width, _pan.Y * size.Height));
+            var offset = new Point(_pan.X * size.Width, _pan.Y * size.Height);
+            _backdropImage.SetView(_zoom, offset);
 
             // zoom mode carries the ink along: the canvas is magnified and shifted exactly as the
             // picture, so a stroke stays on what it was drawn over
-            Canvas.SetOverlayView(_zoom, new Point(_pan.X * size.Width, _pan.Y * size.Height));
+            if (underGesture)
+                Canvas.ScrollOverlayViewUnderPointer(offset);
+            else
+                Canvas.SetOverlayView(_zoom, offset);
+        }
+
+        private void OnPreviewPointerMoved(object sender, PointerEventArgs e)
+        {
+            _pointer = e.GetPosition(this);
+            QueueEdgeScroll();
+        }
+
+        /// <summary>Runs the edge scroll a frame at a time while a gesture holds the pointer at an
+        /// edge the picture can still scroll toward.</summary>
+        private void QueueEdgeScroll()
+        {
+            if (_edgeScrollQueued)
+                return;
+
+            if (EdgeScrollVelocity() == default)
+            {
+                _edgeScrollTime = null;
+                return;
+            }
+
+            _edgeScrollQueued = true;
+            RequestAnimationFrame(OnEdgeScrollFrame);
+        }
+
+        private void OnEdgeScrollFrame(TimeSpan time)
+        {
+            _edgeScrollQueued = false;
+
+            var velocity = EdgeScrollVelocity();
+            if (velocity == default)
+            {
+                _edgeScrollTime = null;
+                return;
+            }
+
+            // the first frame only starts the clock; a stalled frame scrolls no more than a short one
+            if (_edgeScrollTime is { } last)
+            {
+                var seconds = Math.Clamp((time - last).TotalSeconds, 0, 0.05);
+                var size = Bounds.Size;
+                var step = velocity * seconds;
+
+                // toward the right edge shows more of the right: the picture moves left
+                var pan = ClampPan(_zoom, _pan - new Point(step.X / size.Width, step.Y / size.Height));
+                if (pan != _pan)
+                {
+                    _pan = pan;
+                    UpdateBackdropTransform(underGesture: true);
+                }
+            }
+
+            _edgeScrollTime = time;
+            QueueEdgeScroll();
+        }
+
+        /// <summary>Where the pointer pulls a zoomed picture during a gesture, in window DIPs a second
+        /// toward the edge it is at; zero away from the edges, outside a gesture, and along an axis the
+        /// picture has already shown to its end.</summary>
+        private Vector EdgeScrollVelocity()
+        {
+            if (_backdropImage == null || _zoom <= 1 || _panning || !Canvas.IsToolDragActive)
+                return default;
+
+            var size = Bounds.Size;
+            if (size.Width <= EdgeScrollZone * 2 || size.Height <= EdgeScrollZone * 2)
+                return default;
+
+            var x = EdgePull(_pointer.X, size.Width);
+            var y = EdgePull(_pointer.Y, size.Height);
+
+            // pan runs from 0 (the picture's left/top showing) to 1 - zoom (its right/bottom)
+            if ((x < 0 && _pan.X >= 0) || (x > 0 && _pan.X <= 1 - _zoom))
+                x = 0;
+            if ((y < 0 && _pan.Y >= 0) || (y > 0 && _pan.Y <= 1 - _zoom))
+                y = 0;
+
+            return new Vector(x, y) * EdgeScrollSpeed;
+        }
+
+        /// <summary>-1..1: toward the start or end edge along one axis, by how deep in its zone the
+        /// pointer is.</summary>
+        private static double EdgePull(double position, double length)
+        {
+            if (position < EdgeScrollZone)
+                return -Pull(EdgeScrollZone - position);
+            if (position > length - EdgeScrollZone)
+                return Pull(position - (length - EdgeScrollZone));
+            return 0;
+
+            static double Pull(double depth) => 0.2 + 0.8 * Math.Min(1, depth / EdgeScrollZone);
         }
 
         /// <summary>The bitmap is a 96 DPI grab of the monitor's real pixels (ScreenPixels.Grab), so
