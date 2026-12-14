@@ -30,6 +30,12 @@
 //! [`RESUME_STILL_FOR`] it is parked back on the scroll point and the
 //! capture carries on where it left off. Paused time is excluded from the
 //! wall-clock cap, so an interruption cannot silently truncate a run.
+//!
+//! A parked cursor also hovers the page, and hover state (a browser's link
+//! preview, a highlighted row) would be stitched into the picture. Where the
+//! platform has one, a hover shield covers the cursor from frame 0 on and the
+//! wheel goes to the target as a message instead ([`Rung::Shielded`]); a
+//! target that ignores that steps down to the parked-cursor wheel.
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -190,6 +196,28 @@ const ZERO_STREAK_END: u32 = 2;
 /// page, and the cost of being wrong is a wasted rung rather than a wasted
 /// run.
 const ZERO_STREAK_FALLBACK: u32 = 3;
+
+/// How the wheel reaches the target, best first. The capture loop steps
+/// down one rung each time [`ZERO_STREAK_FALLBACK`] bursts in a row moved
+/// nothing, and never back up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rung {
+    /// The cursor sits on the hover shield ([`input::raise_shield`]) so the
+    /// page never sees it, and the wheel is a message aimed just beside it.
+    /// Windows only; elsewhere, or when the shield cannot get on top, the run
+    /// starts on the next rung.
+    Shielded,
+    /// A synthetic wheel at the parked cursor — what every app handles.
+    Injected,
+    /// The same message as `Shielded`, aimed at the scroll point with the
+    /// cursor on the page.
+    Message,
+}
+
+/// How long a freshly covered cursor is given before the next frame is
+/// taken: a browser's link preview and most hover transitions fade out on a
+/// short delay after the mouse leaves.
+const HOVER_CLEAR: Duration = Duration::from_millis(500);
 
 // ── Protocol ───────────────────────────────────────────────────────────
 
@@ -386,22 +414,56 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
             input::describe_window_at(cfg.point)
         )));
     }
+    // The shield goes up as soon as the target is verified (it would fail
+    // that check itself, being on top at the point), before the cursor is
+    // parked: from here on the page sees a mouse-leave and shows no hover
+    // state, and the wheel goes to the target as a message aimed beside it.
+    let mut shield = input::raise_shield(cfg.point);
+    let aim = input::aim_beside_shield(cfg.point, cfg.region);
+    let mut rung = if shield.is_some() {
+        info!("hover shield up at {:?}; aiming the wheel at {aim:?}", cfg.point);
+        Rung::Shielded
+    } else {
+        Rung::Injected
+    };
     input::park_cursor(cfg.point);
     wait_latching_escape(START_DELAY, &esc_latch);
 
+    // A rewind through the shield that never moved anything is ambiguous: the
+    // page was already at the top, or the target ignores wheel messages. If
+    // the capture loop later finds it is the second, it rewinds again with the
+    // injected wheel before starting over.
+    let mut rewound_blind = false;
     if cfg.rewind {
-        match rewind_to_top(&run)? {
+        match rewind_to_top(&run, rung_aim(rung, aim))? {
             // The user asked to abandon the run while it was still winding
             // back; there is nothing captured to keep.
             Rewind::Canceled => {
                 info!("canceled during rewind; writing nothing");
                 return Ok((ScrollResult::Cancelled, 0, 0));
             }
-            Rewind::Finished(why) => info!("rewind finished: {why}"),
+            Rewind::Finished {
+                why,
+                moved,
+            } => {
+                info!("rewind finished: {why}");
+                rewound_blind = rung == Rung::Shielded && !moved;
+            }
         }
     }
 
-    let frame0 = frame::capture_region(cfg.region)?;
+    let frame0 = if shield.is_some() {
+        if !cfg.rewind {
+            // Give the page its mouse-leave: a hover tooltip or a browser's
+            // link preview fades out on a delay, and the settle alone could
+            // take two identical frames of it before the fade begins. A
+            // rewind has already spent longer than this.
+            wait_latching_escape(HOVER_CLEAR, &esc_latch);
+        }
+        settle(cfg.region, &esc_latch)?
+    } else {
+        frame::capture_region(cfg.region)?
+    };
     // The viewport, in the units the stitcher measures displacement in. Taken
     // from the frame and never from `cfg.region`: on a Retina display the
     // region is in CG points and the frame is twice its size in pixels, so
@@ -424,7 +486,6 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
     // without wheeling, because the page is already displaced by an amount
     // that could not be measured and wheeling again would compound it.
     let mut skip_wheel = false;
-    let mut use_message_wheel = false;
 
     let outcome = loop {
         if signals.canceled() {
@@ -449,6 +510,11 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
                     // by an amount no wheel of ours accounts for. Photograph
                     // where it actually is before scrolling it further.
                     skip_wheel = true;
+                    // The cursor is back on the shield, but whatever it
+                    // hovered on the way still has to fade.
+                    if shield.is_some() {
+                        wait_latching_escape(HOVER_CLEAR, &esc_latch);
+                    }
                 }
             }
             Paused::Canceled => {
@@ -474,12 +540,21 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
             skip_wheel = false;
         } else {
             status(&stitcher, ScrollState::Scrolling);
-            if use_message_wheel {
-                if !input::wheel_message(target, cfg.point, ticks) {
-                    break ScrollResult::NoMovement;
+            match rung {
+                Rung::Shielded => {
+                    if !input::wheel_message(target, aim, ticks, input::WheelDir::Down) {
+                        info!("no window to send the wheel to beside the shield; dropping it");
+                        shield = None;
+                        rung = Rung::Injected;
+                        input::wheel_burst(cfg.point, ticks, input::WheelDir::Down);
+                    }
                 }
-            } else {
-                input::wheel_burst(cfg.point, ticks, input::WheelDir::Down);
+                Rung::Injected => input::wheel_burst(cfg.point, ticks, input::WheelDir::Down),
+                Rung::Message => {
+                    if !input::wheel_message(target, cfg.point, ticks, input::WheelDir::Down) {
+                        break ScrollResult::NoMovement;
+                    }
+                }
             }
         }
 
@@ -581,14 +656,40 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
         // UIPI eats our SendInput, a macOS window that never came forward, or
         // a surface that ignores synthetic wheel entirely.
         if zero_streak >= ZERO_STREAK_FALLBACK {
-            if use_message_wheel {
-                break ScrollResult::NoMovement;
-            }
-            info!("no movement after {zero_streak} wheel bursts; posting the wheel to the target instead");
-            use_message_wheel = true;
+            rung = match rung {
+                Rung::Shielded => {
+                    // Some apps take a wheel message only while the cursor is
+                    // over them. Hover effects come back, but the run works as
+                    // it always has.
+                    info!("no movement after {zero_streak} wheel messages beside the shield; dropping it and injecting at the cursor");
+                    shield = None;
+                    if rewound_blind {
+                        // The rewind went through the same deaf path, so the
+                        // page is wherever the user left it. Wind it back for
+                        // real and start the picture over from there.
+                        rewound_blind = false;
+                        if let Rewind::Canceled = rewind_to_top(&run, None)? {
+                            info!("canceled during the second rewind; writing nothing");
+                            return Ok((ScrollResult::Cancelled, 0, 0));
+                        }
+                        stitcher = Stitcher::new(frame::capture_region(cfg.region)?);
+                        ticks = TICKS_INITIAL;
+                    }
+                    Rung::Injected
+                }
+                Rung::Injected => {
+                    info!("no movement after {zero_streak} wheel bursts; posting the wheel to the target instead");
+                    Rung::Message
+                }
+                Rung::Message => break ScrollResult::NoMovement,
+            };
             zero_streak = 0;
         }
     };
+
+    // Nothing else is wheeled or photographed; give the user their pointer
+    // back before the composite is encoded.
+    drop(shield);
 
     // A run that never moved reports that regardless of how it ended: the
     // shell tells the user why they got a single screenshot instead of a
@@ -617,8 +718,19 @@ fn drive(cfg: DriveArgs, signals: &Signals) -> Result<Outcome, Failure> {
 /// How the rewind ended. Only a `quit` aborts the run; every other
 /// ending, including hitting a cap, just means "start capturing here".
 enum Rewind {
-    Finished(String),
+    /// `moved` says whether any burst changed the region at all.
+    Finished {
+        why: String,
+        moved: bool,
+    },
     Canceled,
+}
+
+/// Where a rung sends wheel messages: beside the shield while it is up,
+/// nowhere (the injected wheel at the parked cursor) otherwise. Only the
+/// rewind asks; the capture loop picks the call per rung itself.
+fn rung_aim(rung: Rung, aim: ScreenPoint) -> Option<ScreenPoint> {
+    (rung == Rung::Shielded).then_some(aim)
 }
 
 /// Wind the document back to the top before frame 0.
@@ -633,21 +745,32 @@ enum Rewind {
 /// that loads history upward forever, a target that ignores synthetic
 /// wheel entirely — hits a cap and the capture starts from wherever it
 /// got to, which is exactly what would have happened without a rewind.
-/// That is also why the [`input::wheel_message`] fallback rung is
-/// deliberately *not* run here: "nothing moved going up" is ambiguous (already at the
-/// top, or input is being ignored) and the downward phase is where that
-/// distinction can actually be drawn.
+/// That is also why the rewind never steps down a rung on its own: "nothing
+/// moved going up" is ambiguous (already at the top, or input is being
+/// ignored) and the downward phase is where that distinction can actually be
+/// drawn. It reports whether anything moved, so that phase can rewind again
+/// once it knows the wheel was not arriving.
 ///
 /// Esc and a `stop` end the rewind and begin the capture from here — the
 /// same "end this phase, keep going with what you have" they mean during
 /// the capture, where what you have is the current scroll position. Only
 /// `quit` abandons the run.
-fn rewind_to_top(run: &Run) -> anyhow::Result<Rewind> {
+///
+/// `message_aim` is set while the hover shield is up: the cursor is on the
+/// shield, so the wheel has to be sent to the target as a message aimed there.
+fn rewind_to_top(run: &Run, message_aim: Option<ScreenPoint>) -> anyhow::Result<Rewind> {
     // Pushed forward by however long each pause lasted, so `REWIND_MAX_ELAPSED`
     // measures time spent winding rather than time spent waiting for the user.
     let mut started = Instant::now();
     let mut still_streak = 0u32;
+    let mut moved = false;
     let mut previous = frame::capture_region(run.cfg.region)?;
+    let finished = |why: String, moved: bool| {
+        Ok(Rewind::Finished {
+            why,
+            moved,
+        })
+    };
 
     for burst in 1..=REWIND_MAX_BURSTS {
         if run.signals.canceled() {
@@ -659,14 +782,14 @@ fn rewind_to_top(run: &Run) -> anyhow::Result<Rewind> {
         // clock, not against the pause, for the same reason it is during the
         // capture: waiting for the user is not winding their document.
         if let Some(reason) = stop_requested(run) {
-            return Ok(Rewind::Finished(format!("{reason}; capturing from here")));
+            return finished(format!("{reason}; capturing from here"), moved);
         }
         match pause_while_drifting(run, 0, 0, ScrollState::Rewinding) {
             Paused::Ready {
                 waited,
             } => started += waited,
             Paused::Canceled => return Ok(Rewind::Canceled),
-            Paused::Stopped(reason) => return Ok(Rewind::Finished(format!("{reason}; capturing from here"))),
+            Paused::Stopped(reason) => return finished(format!("{reason}; capturing from here"), moved),
         }
 
         out().emit(&Event::Status {
@@ -676,30 +799,34 @@ fn rewind_to_top(run: &Run) -> anyhow::Result<Rewind> {
             resume_in_s: None,
         });
 
-        input::wheel_burst(run.cfg.point, REWIND_TICKS, input::WheelDir::Up);
+        match message_aim {
+            Some(aim) => {
+                input::wheel_message(run.target, aim, REWIND_TICKS, input::WheelDir::Up);
+            }
+            None => input::wheel_burst(run.cfg.point, REWIND_TICKS, input::WheelDir::Up),
+        }
         let current = settle(run.cfg.region, run.esc_latch)?;
 
         if band_equal(&previous, &current) {
             still_streak += 1;
             if still_streak >= REWIND_STILL_STREAK {
-                return Ok(Rewind::Finished(format!("reached the top after {burst} burst(s)")));
+                return finished(format!("reached the top after {burst} burst(s)"), moved);
             }
         } else {
             still_streak = 0;
+            moved = true;
         }
         previous = current;
 
         if started.elapsed() >= REWIND_MAX_ELAPSED {
-            return Ok(Rewind::Finished(format!(
-                "gave up after {}s; capturing from here",
-                REWIND_MAX_ELAPSED.as_secs()
-            )));
+            return finished(
+                format!("gave up after {}s; capturing from here", REWIND_MAX_ELAPSED.as_secs()),
+                moved,
+            );
         }
     }
 
-    Ok(Rewind::Finished(format!(
-        "gave up after {REWIND_MAX_BURSTS} bursts; capturing from here"
-    )))
+    finished(format!("gave up after {REWIND_MAX_BURSTS} bursts; capturing from here"), moved)
 }
 
 fn status(stitcher: &Stitcher, state: ScrollState) {

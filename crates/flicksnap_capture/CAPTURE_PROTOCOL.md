@@ -477,6 +477,22 @@ excluded from the wall-clock cap. One pause may last 60 s — reachable only by
 a cursor that keeps *moving* that whole time — after which the run finalizes
 as `stopped` with everything captured so far.
 
+A parked cursor also hovers whatever it rests on (a browser's link preview, a
+menu, a highlighted row), and that ends up in the picture. On Windows the
+driver therefore keeps a small invisible, capture-excluded window (the hover
+shield, `flicksnap_desktop::HoverShield`, class `FlickSnapScrollHoverShield`)
+under the cursor. The overlay raises the first one on the scroll-pick click,
+before its windows hide, and leaves it up with an 8 s expiry; the driver
+looks past it when it resolves and raises the target, raises its own before
+the rewind and closes the overlay's. The target only sees a mouse-leave, and
+the driver sends the wheel as `WM_MOUSEWHEEL` aimed a few
+pixels beside it (Chromium drops a wheel message whose point is over another
+process's window). If three wheel messages in a row move nothing, the window
+goes away and the run continues with the injected wheel, then the unshielded
+message, as before; when the rewind through the shield moved nothing either,
+the page is rewound again with the injected wheel and the capture starts over.
+macOS has no shield yet.
+
 ## 3. Text recognizer (`flicksnap_ai ocr`)
 
 The only protocol here that the shell is not a party to. When the user presses

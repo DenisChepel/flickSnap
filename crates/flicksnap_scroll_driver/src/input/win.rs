@@ -1,6 +1,7 @@
 //! The Win32 half of [`crate::input`]: `SendInput` for the wheel,
 //! `WM_MOUSEWHEEL` for the second rung, `SetForegroundWindow` /
-//! `SetWindowPos` for the raise, `flicksnap_platform::input` for the Esc poll.
+//! `SetWindowPos` for the raise, `flicksnap_platform::input` for the Esc poll,
+//! and the hover [`Shield`] that keeps the parked cursor off the page.
 //!
 //! Everything here is in physical virtual-desktop pixels, which is what the
 //! marker carries on this platform and what every call below takes — as long
@@ -25,7 +26,7 @@ use windows::Win32::{
 
 use windows::Win32::Foundation::HWND;
 
-use super::{WheelDir, RAISE_POLL, RAISE_TIMEOUT};
+use super::{WheelDir, RAISE_POLL, RAISE_TIMEOUT, SHIELD_RADIUS};
 use flicksnap_shared::geometry::{RectExt, ScreenPoint, ScreenRect};
 
 /// The window the driver is scrolling. A top-level `HWND` — the marker's
@@ -104,7 +105,7 @@ fn choose_target(live: Option<HWND>, marker: Option<HWND>) -> Option<HWND> {
 /// Top-level window under `point` as of right now, or `None` over bare
 /// desktop.
 fn live_root_at(point: ScreenPoint) -> Option<HWND> {
-    let under = unsafe { WindowFromPoint(as_point(point)) };
+    let under = window_at(point);
     (!under.is_invalid()).then(|| root_of(under))
 }
 
@@ -195,7 +196,7 @@ fn wait_until_owns_point(target: HWND, point: ScreenPoint, timeout: Duration) ->
 /// — a dropdown, a tooltip, an owned tool window — is not mistaken for a
 /// foreign window covering the target.
 pub fn owns_point(target: HWND, point: ScreenPoint) -> bool {
-    let under = unsafe { WindowFromPoint(as_point(point)) };
+    let under = window_at(point);
     if under.is_invalid() {
         return false;
     }
@@ -218,6 +219,48 @@ pub fn park_cursor(point: ScreenPoint) {
     if !flicksnap_desktop::set_cursor_position(point) {
         warn!("SetCursorPos({}, {}) failed; wheel events may land elsewhere", point.x, point.y);
     }
+}
+
+/// The hover shield ([`flicksnap_desktop::HoverShield`]) the driver keeps
+/// under the parked cursor, so the page never sees the pointer. While it is
+/// up the wheel goes to the target as a message ([`wheel_message`], aimed
+/// beside it by [`crate::input::aim_beside_shield`]).
+pub type Shield = flicksnap_desktop::HoverShield;
+
+/// Put the driver's [`Shield`] under the cursor at `point` and close the one
+/// the overlay left up for the hand-over. `None` when the window cannot be
+/// made or does not end up on top at the point (another topmost window is
+/// there); the driver then aims the wheel with the cursor as before, and the
+/// overlay's shield is closed all the same.
+pub fn raise_shield(point: ScreenPoint) -> Option<Shield> {
+    let shield = Shield::raise(point, None);
+    flicksnap_desktop::close_hover_shields_except(shield.as_ref().map_or(0, Shield::hwnd));
+    let shield = shield?;
+    if !shield.owns(point) {
+        warn!(
+            "the hover shield is not on top at the scroll point (window {:?} is); aiming with the cursor",
+            unsafe { WindowFromPoint(as_point(point)) }.0
+        );
+        return None;
+    }
+    Some(shield)
+}
+
+/// The window a click at `point` would hit, looking past a hover shield
+/// there: the overlay leaves one up under the cursor until the driver takes
+/// over, and it is no more the target than the cursor itself is. Past it
+/// means a point just beside it, where the page itself is hit-tested.
+fn window_at(point: ScreenPoint) -> HWND {
+    let under = unsafe { WindowFromPoint(as_point(point)) };
+    if !flicksnap_desktop::is_hover_shield(under) {
+        return under;
+    }
+    let step = SHIELD_RADIUS + 1;
+    [(0, step), (0, -step), (step, 0), (-step, 0)]
+        .into_iter()
+        .map(|(dx, dy)| unsafe { WindowFromPoint(as_point(ScreenPoint::new(point.x + dx, point.y + dy))) })
+        .find(|hwnd| !hwnd.is_invalid() && !flicksnap_desktop::is_hover_shield(*hwnd))
+        .unwrap_or(under)
 }
 
 /// Where the cursor is now, or `None` if Windows will not say (a locked
@@ -279,11 +322,11 @@ pub fn wheel_burst(_point: ScreenPoint, ticks: u32, dir: WheelDir) {
 
 /// Post `ticks` notches straight to the window under `point` as
 /// `WM_MOUSEWHEEL`. Returns false when no window could be addressed.
-pub fn wheel_message(root: HWND, point: ScreenPoint, ticks: u32) -> bool {
+pub fn wheel_message(root: HWND, point: ScreenPoint, ticks: u32, dir: WheelDir) -> bool {
     let Some(target) = deepest_child_at(root, point) else {
         return false;
     };
-    let delta = -(WHEEL_DELTA * ticks.max(1) as i32);
+    let delta = dir.sign() * WHEEL_DELTA * ticks.max(1) as i32;
 
     // wParam: HIWORD = the wheel delta, LOWORD = modifier key state (none).
     let wparam = WPARAM(((delta as i16 as u16 as usize) << 16) & 0xFFFF_0000);

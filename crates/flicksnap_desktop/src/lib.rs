@@ -38,6 +38,12 @@ mod win;
 #[cfg(windows)]
 pub use win::*;
 
+/// The invisible window that keeps a scrolling capture's parked cursor off the page.
+#[cfg(windows)]
+mod hover_shield;
+#[cfg(windows)]
+pub use hover_shield::*;
+
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]

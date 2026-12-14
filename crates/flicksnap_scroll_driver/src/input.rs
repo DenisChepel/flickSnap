@@ -23,6 +23,12 @@
 //!    We park it on the point the user clicked and leave it there: the
 //!    well-known failure of ShareX's version is that it injects wheel events
 //!    wherever the mouse happens to be.
+//!
+//!    The catch is hover: the page under a parked cursor shows link
+//!    previews and highlights. On Windows the capture loop therefore starts
+//!    one step earlier, with the cursor on a [`Shield`] and rung 2 aimed
+//!    beside it ([`aim_beside_shield`]), and only falls back to this rung
+//!    when the target ignores the message.
 //! 2. **The same notches addressed to the target process instead of the
 //!    screen** ([`wheel_message`]) — `WM_MOUSEWHEEL` on Windows,
 //!    `CGEventPostToPid` on macOS. Needs neither foreground nor cursor, and
@@ -48,7 +54,7 @@
 
 use std::time::Duration;
 
-use flicksnap_shared::geometry::ScreenPoint;
+use flicksnap_shared::geometry::{ScreenPoint, ScreenRect};
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -69,6 +75,34 @@ pub(crate) const RAISE_TIMEOUT: Duration = Duration::from_millis(1_200);
 
 /// How often [`raise_over_point`] re-asks who owns the scroll point.
 pub(crate) const RAISE_POLL: Duration = Duration::from_millis(40);
+
+/// How far the hover shield ([`raise_shield`]) reaches from the scroll point
+/// on each side: the shield is a `2r + 1` square centered on the parked
+/// cursor. Big enough that a nudge which stays under the pause threshold
+/// still leaves the cursor on the shield most of the time, small enough that
+/// the wheel can be aimed just beside it and still land in the same pane.
+pub(crate) const SHIELD_RADIUS: i32 = 4;
+
+// The Windows shield is drawn by flicksnap_desktop; the aim has to clear it.
+#[cfg(windows)]
+const _: () = assert!(SHIELD_RADIUS == flicksnap_desktop::HOVER_SHIELD_RADIUS);
+
+/// Where to aim a wheel *message* while the shield covers the scroll point:
+/// just outside the shield, inside the capture region, trying below, above,
+/// right and left in that order. Chromium re-checks the point a
+/// `WM_MOUSEWHEEL` carries with `WindowFromPoint` and silently drops the
+/// message when another process's window is there, so the shield itself must
+/// not be under the aim. Falls back to the scroll point itself for a region
+/// too small to hold any of the four, where the driver's ladder steps down
+/// past the shield on its own.
+pub fn aim_beside_shield(point: ScreenPoint, region: ScreenRect) -> ScreenPoint {
+    let step = SHIELD_RADIUS + 2;
+    [(0, step), (0, -step), (step, 0), (-step, 0)]
+        .into_iter()
+        .map(|(dx, dy)| ScreenPoint::new(point.x + dx, point.y + dy))
+        .find(|p| region.contains(*p))
+        .unwrap_or(point)
+}
 
 /// Which way a burst moves the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,5 +168,39 @@ mod tests {
     #[test]
     fn the_raise_budget_leaves_room_to_poll() {
         assert!(RAISE_POLL * 4 < RAISE_TIMEOUT);
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> ScreenRect {
+        use flicksnap_shared::geometry::RectExt;
+        ScreenRect::from_exact(x, y, x + w, y + h)
+    }
+
+    /// Chromium drops a wheel message whose point is over another process's
+    /// window, so the aim must clear the shield on every side it can take.
+    #[test]
+    fn the_wheel_is_aimed_outside_the_shield_and_inside_the_region() {
+        let region = rect(100, 100, 400, 300);
+        let step = SHIELD_RADIUS + 2;
+
+        // Room below: the default.
+        let point = ScreenPoint::new(300, 250);
+        assert_eq!(aim_beside_shield(point, region), ScreenPoint::new(300, 250 + step));
+
+        // On the bottom row: above instead.
+        let point = ScreenPoint::new(300, 399);
+        assert_eq!(aim_beside_shield(point, region), ScreenPoint::new(300, 399 - step));
+
+        for point in [ScreenPoint::new(300, 250), ScreenPoint::new(100, 100), ScreenPoint::new(499, 399)] {
+            let aim = aim_beside_shield(point, region);
+            assert!(region.contains(aim), "{aim:?} left the region");
+            assert!(chebyshev(aim, point) > SHIELD_RADIUS, "{aim:?} is still under the shield");
+        }
+    }
+
+    #[test]
+    fn a_region_too_small_to_aim_beside_the_shield_aims_at_the_point() {
+        let region = rect(0, 0, SHIELD_RADIUS + 2, SHIELD_RADIUS + 2);
+        let point = ScreenPoint::new(1, 1);
+        assert_eq!(aim_beside_shield(point, region), point);
     }
 }

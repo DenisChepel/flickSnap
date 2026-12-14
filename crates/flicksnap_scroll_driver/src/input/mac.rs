@@ -299,6 +299,16 @@ pub fn park_cursor(point: ScreenPoint) {
     }
 }
 
+/// The hover shield of the Windows half ([`crate::input::SHIELD_RADIUS`]).
+/// Not built here yet: macOS routes the scroll by the parked cursor as before,
+/// so the page under it may still show hover effects.
+pub enum Shield {}
+
+/// Always `None` on macOS; see [`Shield`].
+pub fn raise_shield(_point: ScreenPoint) -> Option<Shield> {
+    None
+}
+
 /// Where the cursor is now, or `None` if the window server will not say.
 /// Callers treat that as "no news", never as "it moved".
 pub fn cursor_pos() -> Option<ScreenPoint> {
@@ -336,8 +346,8 @@ pub fn wheel_burst(point: ScreenPoint, ticks: u32, dir: WheelDir) {
 /// Post `ticks` notches straight to the process that owns the target, which
 /// needs neither the cursor nor the foreground. Returns false when nothing
 /// could be posted.
-pub fn wheel_message(target: Target, point: ScreenPoint, ticks: u32) -> bool {
-    post_notches(point, ticks, WheelDir::Down, Some(target.pid))
+pub fn wheel_message(target: Target, point: ScreenPoint, ticks: u32, dir: WheelDir) -> bool {
+    post_notches(point, ticks, dir, Some(target.pid))
 }
 
 /// The shared body of both rungs: `ticks` scroll events at `point`, either

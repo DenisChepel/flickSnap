@@ -166,6 +166,13 @@ struct PendingShow {
 /// legitimately hundreds of ms, and firing early costs a monitor its overlay.
 const SHOW_GATE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the hover shield left under the cursor after a scroll pick stays
+/// up if the scrolling capture driver never takes it over (it failed to start,
+/// or the shell refused the run). The driver closes it as soon as it raises its
+/// own, normally well inside a second.
+#[cfg(windows)]
+const SCROLL_HANDOVER_SHIELD_EXPIRY: Duration = Duration::from_secs(8);
+
 /// How a capture cycle ended. Logged only; the action the shell dispatches
 /// on is written separately by `session_output::SessionAction`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1280,13 +1287,26 @@ impl App {
             log::info!("scroll pick ignored: click outside the selection");
             return;
         }
+        // The cursor is about to be left on the page at the picked point, and
+        // the driver takes a moment to start: without cover the page would be
+        // hovered all that time (a browser shows the link's address, the
+        // pointer turns into a hand). The shield goes up before the overlay
+        // hides, and the driver closes it once its own is up.
+        #[cfg(windows)]
+        let shield = flicksnap_desktop::HoverShield::raise(point, Some(SCROLL_HANDOVER_SHIELD_EXPIRY));
         // The foreground handback in here matters most on exactly this
         // action: the shell passes those rights straight to the scrolling
         // capture driver, which needs them to raise the window the user
         // picked over whatever is covering it.
         hide_overlay_for_action(&self.windows, None);
         match write_scroll_action(&session_dir, selection, point, 0, &self.monitors) {
-            ActionResult::Success => self.finish_cycle(event_loop, CycleAction::Scroll),
+            ActionResult::Success => {
+                #[cfg(windows)]
+                if let Some(shield) = shield {
+                    shield.leave_up();
+                }
+                self.finish_cycle(event_loop, CycleAction::Scroll)
+            }
             ActionResult::Canceled => self.show_all_windows(),
             ActionResult::Failed(msg) => {
                 // Retry re-shows the overlay still in pick mode, so the
