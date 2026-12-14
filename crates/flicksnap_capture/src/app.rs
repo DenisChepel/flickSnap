@@ -931,9 +931,14 @@ impl App {
                 moved = true;
             }
         }
-        if self.reveal_deadline.is_some() {
+        if !moved {
+            // Nothing moved: not the change the cloaked overlay waits for. The game taking its
+            // own resolution back after the previous capture is reported late, sometimes while
+            // this cycle is already up, and must not reveal the overlay ahead of the change it is
+            // about to cause.
+        } else if self.reveal_deadline.is_some() {
             self.reveal();
-        } else if moved {
+        } else {
             self.windows.mark_fullscreen();
         }
     }
