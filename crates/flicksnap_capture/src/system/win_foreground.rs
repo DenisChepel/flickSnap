@@ -24,7 +24,9 @@
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
+};
 
 /// The shell's pid, from `--shell-pid`. Set once during startup, before any
 /// window exists; `None` in a standalone run, where there is no shell.
@@ -103,10 +105,22 @@ pub fn foreground_window() -> Option<isize> {
 /// foreground (the overlay in front, or the user's last input on a window of
 /// ours, such as the SAVE dialog). A refusal, or a window that is gone,
 /// leaves the choice to Windows. Whether the window is now in front.
+///
+/// A minimized window is restored first: `SetForegroundWindow` activates a
+/// minimized window but leaves it minimized. A fullscreen game minimizes
+/// itself when the overlay takes the keyboard, and would otherwise stay on
+/// the taskbar after the capture. The restore is the plain window command
+/// the taskbar button sends, posted rather than sent (`ShowWindowAsync`):
+/// the window belongs to another process, whose thread may be busy, and this
+/// is the overlay's event loop.
 pub fn give_back(window: isize) -> bool {
-    // SAFETY: SetForegroundWindow takes any HWND value and fails on one that
-    // is no longer a window.
-    let given = unsafe { SetForegroundWindow(HWND(window as *mut _)) }.as_bool();
+    let hwnd = HWND(window as *mut _);
+    // SAFETY: IsIconic, ShowWindowAsync and SetForegroundWindow take any HWND
+    // value and fail on one that is no longer a window.
+    if unsafe { IsIconic(hwnd) }.as_bool() && !unsafe { ShowWindowAsync(hwnd, SW_RESTORE) }.as_bool() {
+        debug!("ShowWindowAsync({window:#x}, SW_RESTORE) failed; the window may stay minimized");
+    }
+    let given = unsafe { SetForegroundWindow(hwnd) }.as_bool();
     if !given {
         debug!("SetForegroundWindow({window:#x}) refused; Windows picks the next foreground window");
     }
