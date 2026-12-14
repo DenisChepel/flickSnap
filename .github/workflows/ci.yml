@@ -373,7 +373,13 @@ jobs:
           zip="recorder-artifact/recorder-${{ matrix.rid }}.zip"
           if [ -f "$zip" ]; then
             mkdir -p recorder
-            unzip -q "$zip" -d recorder
+            # The Windows image's bash has no unzip (exit 127); 7-Zip ships with that image.
+            # unzip elsewhere, which keeps the macOS execute bits.
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              7z x -y -bso0 -bsp0 "$zip" -orecorder
+            else
+              unzip -q "$zip" -d recorder
+            fi
           fi
           exe="recorder/flicksnap_recorder${{ matrix.exe }}"
           if [ -f "$exe" ]; then
