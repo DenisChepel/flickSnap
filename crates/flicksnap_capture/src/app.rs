@@ -19,7 +19,7 @@ use crate::draw::{DrawState, Marks};
 use crate::image_extract::extract_selection_bgra;
 use crate::interaction::{InteractionController, InteractionEffects, InteractionState, OcrNotice, OcrNoticeKind, OcrState};
 use crate::ocr::{self, OcrError, OcrOutcome, OcrRequest};
-use crate::render::window::{set_hardware_cursor_visible, WindowHandle, WindowSet};
+use crate::render::window::{set_hardware_cursor_visible, window_to_screen, WindowHandle, WindowSet};
 use crate::render::worker::WorkerSetup;
 use crate::selection::{dpi_at_point, hit_test, move_and_crop, resize_with_clamp, DragMode, Hittest};
 use crate::session_output::{
@@ -34,7 +34,9 @@ use crate::ui::command::Command;
 use crate::ui::components::panel;
 use crate::ui::egui_host::{EguiHosts, FontInstall, OcrEvent, PanelOutcome, SyncArgs};
 use crate::ui::shared::{active_panel_set, UiMonitor, UiSharedState};
-use flicksnap_shared::geometry::{to_screen_point, RectExt, ScreenPoint, ScreenPointF, ScreenRect, ScreenRectRounded, WindowPoint};
+#[cfg(target_os = "macos")]
+use flicksnap_shared::geometry::ScreenPoint;
+use flicksnap_shared::geometry::{to_screen_point, RectExt, ScreenPointF, ScreenRect, ScreenRectRounded};
 
 /// One capture cycle's state. The persistent process drops this whole graph
 /// before returning to standby, including its GPU instance, monitors,
@@ -246,6 +248,26 @@ fn hide_overlay_for_action(windows: &WindowSet, return_focus: Option<ForegroundW
     SystemInterop::hand_foreground_to_shell();
     windows.hide_all();
     returned
+}
+
+/// Each frozen monitor's rectangle now, matched by display name: after a display mode change a
+/// monitor keeps its name, while its rectangle (and those of the monitors beside it) can change.
+/// `None` when a monitor was added or removed: the overlay windows no longer pair with the screens.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn monitor_rects_now<'a>(
+    frozen: impl ExactSizeIterator<Item = (&'a str, ScreenRect)>,
+    now: &[(&str, ScreenRect)],
+) -> Option<Vec<(ScreenRect, ScreenRect)>> {
+    if frozen.len() != now.len() {
+        return None;
+    }
+    frozen
+        .map(|(name, bounds)| {
+            now.iter()
+                .find(|(n, _)| *n == name)
+                .map(|&(_, rect)| (bounds, rect))
+        })
+        .collect()
 }
 
 /// Put an overlay window on screen without activating it or making it key,
@@ -855,6 +877,48 @@ impl App {
         }
         event_loop.set_control_flow(ControlFlow::Poll);
         event_loop.exit();
+    }
+
+    /// The display mode changed under the overlay: most often a fullscreen game running at a
+    /// resolution of its own, which gives the desktop its resolution back as soon as the overlay
+    /// takes the keyboard. The snapshot still shows the game as it was on screen, so each window
+    /// moves over its monitor's new rectangle and the frozen frame is stretched over it; the
+    /// overlay keeps working in the frozen coordinates (`window_to_screen` maps the pointer), and
+    /// they are the screen's again once the game is back in front. A monitor added or removed
+    /// leaves nothing to pair the windows with, and the capture is cancelled.
+    #[cfg(windows)]
+    fn follow_display_change(&mut self, event_loop: &ActiveEventLoop) {
+        let now = SystemInterop::all_monitors();
+        let now_named: Vec<(&str, ScreenRect)> = now
+            .iter()
+            .map(|m| (m.name.as_str(), m.bounds))
+            .collect();
+        let Some(rects) = monitor_rects_now(
+            self.monitors
+                .iter()
+                .map(|m| (m.name.as_str(), m.bounds)),
+            &now_named,
+        ) else {
+            warn!("the monitors changed during the capture; cancelling it");
+            self.finish_cycle(event_loop, CycleAction::Canceled);
+            return;
+        };
+        for handle in self.windows.values() {
+            let Some(&(_, rect)) = rects
+                .iter()
+                .find(|(frozen, _)| *frozen == handle.monitor_bounds())
+            else {
+                continue;
+            };
+            if rect != handle.display_rect() {
+                info!(
+                    "display mode changed: overlay for {:?} now covers {:?}",
+                    handle.monitor_bounds(),
+                    rect
+                );
+                handle.set_display_rect(rect);
+            }
+        }
     }
 
     /// Re-shows the overlay after an action hid it (a retry, a canceled dialog) and takes the
@@ -1960,6 +2024,13 @@ impl ApplicationHandler for App {
             self.finish_cycle(event_loop, CycleAction::Canceled);
             return;
         }
+        #[cfg(windows)]
+        if self.cycle.is_some() && crate::render::window::take_display_change() {
+            self.follow_display_change(event_loop);
+            if self.cycle.is_none() {
+                return;
+            }
+        }
         // The screenshot — this is the pass that normally lands it,
         // installing the backdrops and ordering the windows front.
         self.try_pick_up_screenshot(event_loop);
@@ -2077,8 +2148,8 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        let this_monitor_bounds = match self.windows.get(&id) {
-            Some(h) => h.monitor_bounds(),
+        let (this_monitor_bounds, this_display_rect) = match self.windows.get(&id) {
+            Some(h) => (h.monitor_bounds(), h.display_rect()),
             None => return,
         };
         let handle_monitor_bounds = this_monitor_bounds;
@@ -2289,9 +2360,7 @@ impl ApplicationHandler for App {
                 position,
                 ..
             } => {
-                let bounds = handle_monitor_bounds;
-                let win_pt = WindowPoint::new(position.x as f32, position.y as f32);
-                let os_vd = ScreenPoint::new(bounds.min_x() + win_pt.x.round() as i32, bounds.min_y() + win_pt.y.round() as i32);
+                let os_vd = window_to_screen(handle_monitor_bounds, this_display_rect, position.x, position.y);
 
                 cycle.input.virtual_cursor = ScreenPointF::new(os_vd.x as f32, os_vd.y as f32);
 
@@ -2614,15 +2683,17 @@ impl ApplicationHandler for App {
             }
             // Without this override winit resizes the window by
             // new_scale/old_scale, permanently shrinking any overlay whose
-            // monitor has a different DPI than the primary.
+            // monitor has a different DPI than the primary. The size kept is
+            // the one the window has on screen now (a display mode change
+            // can move both).
             #[cfg(windows)]
             WindowEvent::ScaleFactorChanged {
                 mut inner_size_writer,
                 ..
             } => {
                 let _ = inner_size_writer.request_inner_size(winit::dpi::PhysicalSize::new(
-                    handle_monitor_bounds.width() as u32,
-                    handle_monitor_bounds.height() as u32,
+                    this_display_rect.width() as u32,
+                    this_display_rect.height() as u32,
                 ));
             }
             _ => {}
@@ -2633,6 +2704,7 @@ impl ApplicationHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flicksnap_shared::geometry::ScreenPoint;
 
     /// A freshly-shown overlay: nothing selected, no modes engaged.
     fn input() -> InteractionState {
@@ -3005,5 +3077,64 @@ mod tests {
     fn panel_swap_guard_window_is_sane() {
         let w = panel_swap_guard_window();
         assert!(w >= Duration::from_millis(100) && w <= Duration::from_millis(2000), "window {w:?}");
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> ScreenRect {
+        ScreenRect::from_xy_size(x, y, w, h)
+    }
+
+    #[test]
+    fn pointer_maps_one_to_one_while_the_display_mode_holds() {
+        let monitor = rect(1920, 0, 2560, 1440);
+        assert_eq!(window_to_screen(monitor, monitor, 10.4, 20.6), ScreenPoint::new(1930, 21));
+    }
+
+    #[test]
+    fn pointer_maps_into_the_frozen_frame_after_a_fullscreen_game_gives_the_resolution_back() {
+        // the game ran at 1280x960; the desktop is 1920x1080 again
+        let frozen = rect(0, 0, 1280, 960);
+        let display = rect(0, 0, 1920, 1080);
+        assert_eq!(window_to_screen(frozen, display, 0.0, 0.0), ScreenPoint::new(0, 0));
+        assert_eq!(window_to_screen(frozen, display, 960.0, 540.0), ScreenPoint::new(640, 480));
+        assert_eq!(window_to_screen(frozen, display, 1920.0, 1080.0), ScreenPoint::new(1280, 960));
+    }
+
+    #[test]
+    fn a_neighbouring_monitor_moved_by_the_change_keeps_its_frozen_origin() {
+        let frozen = rect(1280, 0, 1920, 1080);
+        let display = rect(1920, 0, 1920, 1080);
+        assert_eq!(window_to_screen(frozen, display, 10.0, 10.0), ScreenPoint::new(1290, 10));
+    }
+
+    #[test]
+    fn monitors_pair_by_name_after_a_display_change() {
+        let frozen = [
+            (r"\\.\DISPLAY1", rect(0, 0, 1280, 960)),
+            (r"\\.\DISPLAY2", rect(1280, 0, 1920, 1080)),
+        ];
+        let now = [
+            (r"\\.\DISPLAY2", rect(1920, 0, 1920, 1080)),
+            (r"\\.\DISPLAY1", rect(0, 0, 1920, 1080)),
+        ];
+        assert_eq!(
+            monitor_rects_now(frozen.iter().copied(), &now),
+            Some(vec![
+                (rect(0, 0, 1280, 960), rect(0, 0, 1920, 1080)),
+                (rect(1280, 0, 1920, 1080), rect(1920, 0, 1920, 1080)),
+            ])
+        );
+    }
+
+    #[test]
+    fn an_added_or_lost_monitor_leaves_nothing_to_pair() {
+        let frozen = [("A", rect(0, 0, 1280, 960)), ("B", rect(1280, 0, 1920, 1080))];
+        assert_eq!(monitor_rects_now(frozen.iter().copied(), &[("A", rect(0, 0, 1920, 1080))]), None);
+        assert_eq!(
+            monitor_rects_now(
+                frozen.iter().copied(),
+                &[("A", rect(0, 0, 1920, 1080)), ("C", rect(1920, 0, 1920, 1080))]
+            ),
+            None
+        );
     }
 }

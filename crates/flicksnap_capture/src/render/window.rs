@@ -14,13 +14,17 @@ use crate::settings::CapturerSettings;
 use crate::system::CapturedDesktop;
 use crate::telemetry::perf::{PerfSlot, PerfSnapshot};
 use crate::ui::shared::UiSharedState;
-use flicksnap_shared::geometry::ScreenRect;
+use flicksnap_shared::geometry::{ScreenPoint, ScreenRect};
 
 // ── WindowHandle ───────────────────────────────────────────────────
 
 pub struct WindowHandle {
     window: Arc<Window>,
+    /// The monitor's rectangle when the screen was frozen: the space of the snapshot, the
+    /// swapchain and every coordinate the overlay works in.
     monitor_bounds: ScreenRect,
+    /// Where the window is on screen now; see [`Self::display_rect`].
+    display_rect: Cell<ScreenRect>,
     tx: mpsc::Sender<RenderMsg>,
     /// Retained so `drop` can wake a worker still blocked on
     /// `input_rx.recv()` awaiting `BeginCycle`, where `RenderMsg::Shutdown`
@@ -80,6 +84,7 @@ impl WindowHandle {
         Ok(Self {
             window,
             monitor_bounds: setup.monitor_bounds,
+            display_rect: Cell::new(setup.monitor_bounds),
             tx: setup.render_msg_tx,
             input_tx: setup.input_tx,
             thread: Some(setup.thread),
@@ -127,6 +132,41 @@ impl WindowHandle {
 
     pub fn monitor_bounds(&self) -> ScreenRect {
         self.monitor_bounds
+    }
+
+    /// Where the window is on screen now: [`Self::monitor_bounds`], unless the display mode
+    /// changed during the cycle. A fullscreen game at a resolution of its own gives the desktop
+    /// its resolution back when the overlay takes the keyboard; the window then covers the
+    /// monitor's new rectangle, with the frozen frame stretched over it.
+    pub fn display_rect(&self) -> ScreenRect {
+        self.display_rect.get()
+    }
+
+    /// Stretch the window over `rect`, the monitor's rectangle after a display mode change. The
+    /// swapchain keeps the frozen monitor's size and DXGI stretches it over the window
+    /// (`DXGI_SCALING_STRETCH`), so nothing is re-rendered or rebuilt.
+    #[cfg(windows)]
+    pub fn set_display_rect(&self, rect: ScreenRect) {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER};
+
+        self.display_rect.set(rect);
+        let Some(hwnd) = win32_hwnd(&self.window) else {
+            return;
+        };
+        // SAFETY: a window of this thread; SetWindowPos fails on a destroyed one.
+        if let Err(e) = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                rect.min_x(),
+                rect.min_y(),
+                rect.width(),
+                rect.height(),
+                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE,
+            )
+        } {
+            warn!("could not move the overlay window over {rect:?}: {e}");
+        }
     }
 
     /// The worker's latest frame-timing snapshot, or `None` before it has
@@ -321,6 +361,55 @@ impl WindowSet {
     }
 }
 
+/// The frozen desktop's point under the client position `(x, y)` (physical pixels) of a window
+/// that froze `frozen` and now covers `display`. 1:1 unless the display mode changed under the
+/// overlay (see [`WindowHandle::display_rect`]).
+pub(crate) fn window_to_screen(frozen: ScreenRect, display: ScreenRect, x: f64, y: f64) -> ScreenPoint {
+    let sx = f64::from(frozen.width()) / f64::from(display.width().max(1));
+    let sy = f64::from(frozen.height()) / f64::from(display.height().max(1));
+    ScreenPoint::new(frozen.min_x() + (x * sx).round() as i32, frozen.min_y() + (y * sy).round() as i32)
+}
+
+// ── Platform: display mode changes ─────────────────────────────────
+
+/// Set by an overlay window's `WM_DISPLAYCHANGE`, taken by the app's event loop.
+#[cfg(windows)]
+static DISPLAY_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the display mode changed since the last call. The message is sent to every top-level
+/// window; one of the overlay's own records it, and the sent message also wakes the event loop,
+/// whose next `about_to_wait` takes it.
+#[cfg(windows)]
+pub(crate) fn take_display_change() -> bool {
+    DISPLAY_CHANGED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
+#[cfg(windows)]
+const DISPLAY_CHANGE_SUBCLASS_ID: usize = 1;
+
+/// Notes `WM_DISPLAYCHANGE` (winit reports no such event) and passes every message on.
+#[cfg(windows)]
+unsafe extern "system" fn display_change_proc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_DISPLAYCHANGE, WM_NCDESTROY};
+
+    if msg == WM_DISPLAYCHANGE {
+        DISPLAY_CHANGED.store(true, std::sync::atomic::Ordering::Release);
+    } else if msg == WM_NCDESTROY {
+        // SAFETY: removing this very subclass from the window being destroyed, as required.
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(display_change_proc), id) };
+    }
+    // SAFETY: the arguments this subclass procedure was called with.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
 // ── Platform: window tweaks (private) ──────────────────────────────
 
 #[cfg(windows)]
@@ -365,6 +454,9 @@ fn apply_capture_window_tweaks(window: &Window) {
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ptr, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, ptr, 4);
+        if !windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(display_change_proc), DISPLAY_CHANGE_SUBCLASS_ID, 0).as_bool() {
+            warn!("could not watch the overlay window for display mode changes");
+        }
     }
 }
 
