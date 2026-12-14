@@ -15,6 +15,9 @@ mod win_cursor;
 #[cfg(windows)]
 mod win_foreground;
 
+#[cfg(windows)]
+mod win_display;
+
 #[cfg(target_os = "macos")]
 mod mac_browser;
 
@@ -345,6 +348,13 @@ impl SystemInterop {
     /// [`win_foreground::give_back`]. Whether Windows let it.
     pub fn return_foreground(window: ForegroundWindow) -> bool {
         win_foreground::give_back(window.hwnd)
+    }
+
+    /// Whether the window in front is a fullscreen game holding a monitor at a resolution of its
+    /// own, which it gives back when it loses the keyboard — see
+    /// [`win_display::fullscreen_game_holds_display_mode`].
+    pub fn fullscreen_game_holds_display_mode(monitors: &[MonitorInfo]) -> bool {
+        win_display::fullscreen_game_holds_display_mode(monitors)
     }
 
     /// Open `url` in the user's default browser. `false` means the shell

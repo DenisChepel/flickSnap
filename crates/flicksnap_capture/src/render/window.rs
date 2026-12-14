@@ -142,27 +142,53 @@ impl WindowHandle {
         self.display_rect.get()
     }
 
+    /// Keep the window out of sight while it stays shown and may hold the keyboard
+    /// (`DWMWA_CLOAK`): the overlay takes the keyboard from a fullscreen game that will change the
+    /// display mode in response, and is revealed once it covers the screen the game leaves behind.
+    #[cfg(windows)]
+    pub fn set_cloaked(&self, cloaked: bool) {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+
+        let Some(hwnd) = win32_hwnd(&self.window) else {
+            return;
+        };
+        let value = windows::core::BOOL::from(cloaked);
+        // SAFETY: a window of this process and a BOOL that outlives the call.
+        if let Err(e) = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAK,
+                (&value as *const windows::core::BOOL).cast(),
+                size_of::<windows::core::BOOL>() as u32,
+            )
+        } {
+            warn!("could not {} the overlay window: {e}", if cloaked { "cloak" } else { "uncloak" });
+        }
+    }
+
     /// Stretch the window over `rect`, the monitor's rectangle after a display mode change. The
     /// swapchain keeps the frozen monitor's size and DXGI stretches it over the window
     /// (`DXGI_SCALING_STRETCH`), so nothing is re-rendered or rebuilt.
     #[cfg(windows)]
     pub fn set_display_rect(&self, rect: ScreenRect) {
-        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER};
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOOWNERZORDER};
 
         self.display_rect.set(rect);
         let Some(hwnd) = win32_hwnd(&self.window) else {
             return;
         };
+        // Raised as it moves (the top of the topmost band): the taskbar, which the shell lifts
+        // while the screen it sits on changes size, must not stay over it.
         // SAFETY: a window of this thread; SetWindowPos fails on a destroyed one.
         if let Err(e) = unsafe {
             SetWindowPos(
                 hwnd,
-                None,
+                Some(HWND_TOP),
                 rect.min_x(),
                 rect.min_y(),
                 rect.width(),
                 rect.height(),
-                SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE,
+                SWP_NOOWNERZORDER | SWP_NOACTIVATE,
             )
         } {
             warn!("could not move the overlay window over {rect:?}: {e}");
@@ -345,6 +371,41 @@ impl WindowSet {
     pub fn hide_all(&self) {
         for h in self.map.values() {
             h.hide();
+        }
+    }
+
+    /// See [`WindowHandle::set_cloaked`].
+    #[cfg(windows)]
+    pub fn set_cloaked(&self, cloaked: bool) {
+        for h in self.map.values() {
+            h.set_cloaked(cloaked);
+        }
+    }
+
+    /// Tell the shell each window is a fullscreen one (`ITaskbarList2::MarkFullscreenWindow`), so
+    /// the taskbar goes below it while it is active. The shell decides that by itself when a
+    /// window is activated, from the window's size and visibility then; a window that took the
+    /// keyboard cloaked, or at a fullscreen game's resolution and was stretched only afterwards,
+    /// would otherwise leave the taskbar over the overlay. Best-effort.
+    #[cfg(windows)]
+    pub fn mark_fullscreen(&self) {
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+        use windows::Win32::UI::Shell::{ITaskbarList2, TaskbarList};
+
+        // SAFETY: COM is initialized on this thread (`SystemInterop::init`); the windows are ours.
+        let result = unsafe {
+            CoCreateInstance::<_, ITaskbarList2>(&TaskbarList, None, CLSCTX_INPROC_SERVER).and_then(|taskbar| {
+                taskbar.HrInit()?;
+                for h in self.map.values() {
+                    if let Some(hwnd) = win32_hwnd(&h.window) {
+                        taskbar.MarkFullscreenWindow(hwnd, true)?;
+                    }
+                }
+                Ok(())
+            })
+        };
+        if let Err(e) = result {
+            warn!("could not mark the overlay as fullscreen for the taskbar: {e}");
         }
     }
 

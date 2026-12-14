@@ -73,6 +73,9 @@ pub struct App {
     /// Cleared when the overlay takes the keyboard back ([`Self::show_all_windows`]). A `Cell`
     /// because that re-show runs through `&self`.
     focus_returned: Cell<bool>,
+    /// While the overlay is cloaked, waiting for a fullscreen game to give the display mode back
+    /// (`follow_display_change`): when to reveal it anyway.
+    reveal_deadline: Option<Instant>,
 }
 
 /// All state for the single capture this process serves. Built in
@@ -249,6 +252,12 @@ fn hide_overlay_for_action(windows: &WindowSet, return_focus: Option<ForegroundW
     windows.hide_all();
     returned
 }
+
+/// How long a cloaked overlay waits for a fullscreen game to give the display mode back before
+/// it is revealed as it is. The change comes within a frame or two of the overlay taking the
+/// keyboard; the margin covers a game that is slow to notice.
+#[cfg(windows)]
+const DISPLAY_CHANGE_REVEAL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Each frozen monitor's rectangle now, matched by display name: after a display mode change a
 /// monitor keeps its name, while its rectangle (and those of the monitors beside it) can change.
@@ -818,6 +827,7 @@ impl App {
             finished: None,
             return_focus: None,
             focus_returned: Cell::new(false),
+            reveal_deadline: None,
         }
     }
 
@@ -903,6 +913,7 @@ impl App {
             self.finish_cycle(event_loop, CycleAction::Canceled);
             return;
         };
+        let mut moved = false;
         for handle in self.windows.values() {
             let Some(&(_, rect)) = rects
                 .iter()
@@ -917,7 +928,22 @@ impl App {
                     rect
                 );
                 handle.set_display_rect(rect);
+                moved = true;
             }
+        }
+        if self.reveal_deadline.is_some() {
+            self.reveal();
+        } else if moved {
+            self.windows.mark_fullscreen();
+        }
+    }
+
+    /// Uncloak the overlay if it waits for a display mode change (see `reveal_deadline`).
+    #[cfg(windows)]
+    fn reveal(&mut self) {
+        if self.reveal_deadline.take().is_some() {
+            self.windows.set_cloaked(false);
+            self.windows.mark_fullscreen();
         }
     }
 
@@ -2031,6 +2057,14 @@ impl ApplicationHandler for App {
                 return;
             }
         }
+        #[cfg(windows)]
+        if self
+            .reveal_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            warn!("the display mode was not given back in time; revealing the overlay as it is");
+            self.reveal();
+        }
         // The screenshot — this is the pass that normally lands it,
         // installing the backdrops and ordering the windows front.
         self.try_pick_up_screenshot(event_loop);
@@ -2073,6 +2107,23 @@ impl ApplicationHandler for App {
                 if ready >= pending.expected {
                     // before any overlay window can take the foreground
                     self.return_focus = SystemInterop::foreground_window();
+                    // A fullscreen game at a resolution of its own gives the desktop's back as
+                    // soon as the overlay takes the keyboard. Shown at once, the overlay would
+                    // cover the game's screen for a moment and then part of the desktop's, until
+                    // it follows; it takes the keyboard cloaked instead, and is revealed when it
+                    // has followed (or at the deadline, should the change never come).
+                    #[cfg(windows)]
+                    let await_display_change = SystemInterop::fullscreen_game_holds_display_mode(&self.monitors);
+                    #[cfg(windows)]
+                    if await_display_change {
+                        info!("a fullscreen game holds the display mode; the overlay waits for it to be given back");
+                        self.windows.set_cloaked(true);
+                        // Before the overlay takes the keyboard: the shell re-decides whether the
+                        // window in front is a fullscreen one on the activation and again when the
+                        // display mode changes, at moments of its own, and the mark answers for
+                        // the overlay whenever it asks.
+                        self.windows.mark_fullscreen();
+                    }
                     self.startup.mark_show_start();
                     self.windows.show_all();
                     self.startup.mark_shown();
@@ -2080,6 +2131,15 @@ impl ApplicationHandler for App {
                         .windows
                         .first()
                         .is_none_or(|h| h.focus());
+                    #[cfg(windows)]
+                    if await_display_change {
+                        if focused {
+                            self.reveal_deadline = Some(Instant::now() + DISPLAY_CHANGE_REVEAL_TIMEOUT);
+                        } else {
+                            // the game keeps the keyboard, and with it the display mode
+                            self.windows.set_cloaked(false);
+                        }
+                    }
                     update_cursor_visibility(&self.windows, cycle);
                     pending.visible_latch.signal_all();
                     cycle.pending_show = None;
@@ -2129,6 +2189,8 @@ impl ApplicationHandler for App {
             let now = Instant::now();
             let timer = if cycle.pending_show.is_some() {
                 Some(now + Duration::from_millis(4))
+            } else if let Some(deadline) = self.reveal_deadline {
+                Some(deadline)
             } else if cycle.ocr_job.is_some()
                 || matches!(cycle.input.ocr, OcrState::Scanning { .. } | OcrState::Retracting { .. })
                 || cycle.input.debug_visible
