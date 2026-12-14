@@ -491,7 +491,16 @@ process's window). If three wheel messages in a row move nothing, the window
 goes away and the run continues with the injected wheel, then the unshielded
 message, as before; when the rewind through the shield moved nothing either,
 the page is rewound again with the injected wheel and the capture starts over.
-macOS has no shield yet.
+
+macOS does the same with a clear, borderless, non-activating `NSPanel` that
+draws nothing but takes the mouse (`ignoresMouseEvents` = NO), one level above
+the overlay level. The driver runs AppKit's event loop on its main thread for
+it and the capture on another. There is no hand-over from the overlay, since
+one process cannot close another's window: the driver raises its shield, moves
+the cursor onto it with a posted mouse-moved event (a warp would leave the
+page's hover state in place) and sends the wheel with `CGEventPostToPid`,
+naming the target window as the one under the pointer. The fallback ladder is
+the same.
 
 ## 3. Text recognizer (`flicksnap_ai ocr`)
 

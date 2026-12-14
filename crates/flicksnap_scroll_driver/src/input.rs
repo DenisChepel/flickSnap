@@ -25,8 +25,8 @@
 //!    wherever the mouse happens to be.
 //!
 //!    The catch is hover: the page under a parked cursor shows link
-//!    previews and highlights. On Windows the capture loop therefore starts
-//!    one step earlier, with the cursor on a [`Shield`] and rung 2 aimed
+//!    previews and highlights. The capture loop therefore starts one step
+//!    earlier, with the cursor on a [`Shield`] and rung 2 aimed
 //!    beside it ([`aim_beside_shield`]), and only falls back to this rung
 //!    when the target ignores the message.
 //! 2. **The same notches addressed to the target process instead of the

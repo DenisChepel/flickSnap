@@ -33,8 +33,9 @@ pub const QUIT_TIMEOUT: i32 = 6;
 /// shipped binary may still exit with it, and the parent falls back to raw passthrough on it.
 pub const INFERENCE_UNAVAILABLE: i32 = 7;
 
-/// Rust's own exit code for a panic. Never passed to an exit call; named so the parent can
-/// recognise it.
+/// Rust's own exit code for a panic, named so the parent can recognise it. Passed to an exit call
+/// only by a helper whose work runs off the main thread (the macOS scroll driver), so that a panic
+/// there ends the process the way one on the main thread would.
 pub const RUST_PANIC: i32 = 101;
 
 /// Every code above, by name, for the C# mirror.

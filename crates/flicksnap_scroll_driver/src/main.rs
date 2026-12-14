@@ -11,9 +11,9 @@
 //! editor.
 //!
 //! It is a separate binary from the overlay because it shares nothing with
-//! it at runtime: no window, no event loop, no GPU. Starting any of that
-//! would put pixels on screen in front of the very content it is about to
-//! photograph.
+//! it at runtime: no GPU and nothing drawn. Its only window is the hover
+//! shield under the cursor (`input::raise_shield`), which puts no pixels on screen
+//! in front of the content it photographs.
 //!
 //! Windows and macOS. The loop, the caps, the stitcher, the protocol and the
 //! session output are the same code on both; everything that touches the OS
@@ -95,5 +95,42 @@ fn main() {
     let _sentry = flicksnap_telemetry::init("flicksnap_scroll_driver");
     flicksnap_ipc::lifetime::on_exit(flicksnap_telemetry::shutdown_hook);
 
-    drive::run(args, out)
+    #[cfg(windows)]
+    drive::run(args, out);
+    #[cfg(target_os = "macos")]
+    run_beside_appkit(args, out);
+}
+
+/// macOS: the capture runs on its own thread and the main thread runs the
+/// application's event loop, which the hover shield needs (`input::raise_shield`):
+/// AppKit windows belong to the main thread, and one whose thread stops
+/// pumping shows the spinning cursor over it. The Accessory policy keeps the
+/// driver out of the Dock and the app switcher, and the shield's panel is
+/// non-activating, so the driver never takes the focus from the target.
+///
+/// Every ending still goes through `flicksnap_ipc::lifetime::exit` on the
+/// capture thread. A panic there would otherwise leave the event loop
+/// running with nothing to end it, so it exits the way a panic on the main
+/// thread would have, after the telemetry flush.
+#[cfg(target_os = "macos")]
+fn run_beside_appkit(args: cli::CliArgs, out: flicksnap_ipc::Channel<scroll::Event>) -> ! {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let mtm = MainThreadMarker::new().expect("main runs on the main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    std::thread::Builder::new()
+        .name("capture".into())
+        .spawn(move || {
+            let _ = catch_unwind(AssertUnwindSafe(move || drive::run(args, out)));
+            flicksnap_ipc::lifetime::exit(flicksnap_ipc::exit::RUST_PANIC)
+        })
+        .expect("could not start the capture thread");
+
+    app.run();
+    // `run` returns only after a `stop:`, which nothing here sends.
+    flicksnap_ipc::lifetime::exit(flicksnap_ipc::exit::FAILED)
 }

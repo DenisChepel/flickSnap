@@ -1,7 +1,8 @@
 //! The macOS half of [`crate::input`]: `CGEventCreateScrollWheelEvent2` for
 //! the wheel, `CGEventPostToPid` for the second rung, `NSRunningApplication`
-//! for the raise, `flicksnap_platform::input` for the Esc poll, and
-//! `CGWindowListCopyWindowInfo` for every question about who is where.
+//! for the raise, `flicksnap_platform::input` for the Esc poll,
+//! `CGWindowListCopyWindowInfo` for every question about who is where, and an
+//! `NSPanel` for the hover shield ([`shield`]).
 //!
 //! Everything here is in CG points, which is the space the `scroll` marker
 //! carries on this platform (`session_output::scroll_action_point`) and the
@@ -25,11 +26,16 @@ use std::time::Instant;
 use flicksnap_platform::permissions::{self, Permission};
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use objc2_core_foundation::CFRetained;
-use objc2_core_graphics::{CGEvent, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGScrollEventUnit, CGWindowID};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGScrollEventUnit, CGWindowID};
 
 use super::{WheelDir, RAISE_POLL, RAISE_TIMEOUT};
 use flicksnap_desktop::{CGPoint, WindowFilter, NORMAL_WINDOW_LAYERS};
 use flicksnap_shared::geometry::{RectExt, ScreenPoint, ScreenRect};
+
+/// The hover shield ([`raise_shield`]); while it is up the wheel goes to the target
+/// as [`wheel_message`], aimed beside it by [`crate::input::aim_beside_shield`].
+mod shield;
+pub use shield::raise_shield;
 
 /// Lines of scrolling per notch, and *line* units rather than pixel ones.
 ///
@@ -299,16 +305,6 @@ pub fn park_cursor(point: ScreenPoint) {
     }
 }
 
-/// The hover shield of the Windows half ([`crate::input::SHIELD_RADIUS`]).
-/// Not built here yet: macOS routes the scroll by the parked cursor as before,
-/// so the page under it may still show hover effects.
-pub enum Shield {}
-
-/// Always `None` on macOS; see [`Shield`].
-pub fn raise_shield(_point: ScreenPoint) -> Option<Shield> {
-    None
-}
-
 /// Where the cursor is now, or `None` if the window server will not say.
 /// Callers treat that as "no news", never as "it moved".
 pub fn cursor_pos() -> Option<ScreenPoint> {
@@ -346,14 +342,20 @@ pub fn wheel_burst(point: ScreenPoint, ticks: u32, dir: WheelDir) {
 /// Post `ticks` notches straight to the process that owns the target, which
 /// needs neither the cursor nor the foreground. Returns false when nothing
 /// could be posted.
+///
+/// The events name the target window as the one under the pointer. The
+/// window server fills those fields in for what it routes itself, and AppKit
+/// picks the window to deliver to from them; a posted event has nobody to
+/// fill them in, and with the cursor on the hover shield the honest answer
+/// would not be the target anyway.
 pub fn wheel_message(target: Target, point: ScreenPoint, ticks: u32, dir: WheelDir) -> bool {
-    post_notches(point, ticks, dir, Some(target.pid))
+    post_notches(point, ticks, dir, Some(target))
 }
 
 /// The shared body of both rungs: `ticks` scroll events at `point`, either
 /// posted to the HID tap (where the window server routes them like a real
-/// wheel) or straight into one process's queue.
-fn post_notches(point: ScreenPoint, ticks: u32, dir: WheelDir, to_pid: Option<i32>) -> bool {
+/// wheel) or straight into the target's queue.
+fn post_notches(point: ScreenPoint, ticks: u32, dir: WheelDir, to: Option<Target>) -> bool {
     let Some(source) = event_source() else {
         warn!("CGEventSourceCreate failed; no wheel events could be posted");
         return false;
@@ -368,8 +370,16 @@ fn post_notches(point: ScreenPoint, ticks: u32, dir: WheelDir, to_pid: Option<i3
             return false;
         };
         CGEvent::set_location(Some(&event), location);
-        match to_pid {
-            Some(pid) => CGEvent::post_to_pid(pid, Some(&event)),
+        match to {
+            Some(target) => {
+                for field in [
+                    CGEventField::MouseEventWindowUnderMousePointer,
+                    CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                ] {
+                    CGEvent::set_integer_value_field(Some(&event), field, i64::from(target.id));
+                }
+                CGEvent::post_to_pid(target.pid, Some(&event))
+            }
             None => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event)),
         }
     }

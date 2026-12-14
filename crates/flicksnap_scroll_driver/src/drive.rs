@@ -204,8 +204,8 @@ const ZERO_STREAK_FALLBACK: u32 = 3;
 enum Rung {
     /// The cursor sits on the hover shield ([`input::raise_shield`]) so the
     /// page never sees it, and the wheel is a message aimed just beside it.
-    /// Windows only; elsewhere, or when the shield cannot get on top, the run
-    /// starts on the next rung.
+    /// When the shield cannot be raised (on Windows also when it does not
+    /// end up on top), the run starts on the next rung.
     Shielded,
     /// A synthetic wheel at the parked cursor — what every app handles.
     Injected,
